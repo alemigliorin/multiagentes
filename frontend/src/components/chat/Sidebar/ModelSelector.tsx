@@ -17,8 +17,8 @@ const MODEL_GROUPS = [
   {
     provider: 'OpenAI',
     models: [
-      { id: 'gpt-5-mini', label: 'GPT-5 Mini' },
-      { id: 'gpt-5-nano', label: 'GPT-5 Nano' },
+      { id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini' },
+      { id: 'gpt-5.4-nano', label: 'GPT-5.4 Nano' },
       { id: 'gpt-4o', label: 'GPT-4o' },
       { id: 'gpt-4o-mini', label: 'GPT-4o Mini' }
     ]
@@ -26,6 +26,8 @@ const MODEL_GROUPS = [
   {
     provider: 'Anthropic',
     models: [
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
       { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' },
       { id: 'claude-haiku-4-5-20251001', label: 'Claude Haiku 4.5' }
     ]
@@ -44,7 +46,7 @@ const MODEL_GROUPS = [
   }
 ]
 
-const DEFAULT_MODEL = 'gpt-5-mini'
+const DEFAULT_MODEL = 'gpt-5.4-mini'
 
 interface ModelSelectorProps {
   onOpenChange?: (open: boolean) => void
