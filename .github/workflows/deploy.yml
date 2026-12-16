@@ -55,6 +55,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Conferir variáveis do frontend
+        if: github.event_name != 'pull_request'
         env:
           API: ${{ vars.NEXT_PUBLIC_API_URL }}
           SUPA: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
@@ -92,9 +93,9 @@ jobs:
           tags: ghcr.io/${{ github.repository_owner }}/multiagentes-frontend:${{ github.sha }}
           build-args: |
             VERSAO=${{ github.sha }}
-            NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}
-            NEXT_PUBLIC_SUPABASE_URL=${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+            NEXT_PUBLIC_API_URL=${{ github.event_name == 'pull_request' && 'http://127.0.0.1:8000' || vars.NEXT_PUBLIC_API_URL }}
+            NEXT_PUBLIC_SUPABASE_URL=${{ github.event_name == 'pull_request' && 'http://127.0.0.1:54321' || vars.NEXT_PUBLIC_SUPABASE_URL }}
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ github.event_name == 'pull_request' && 'chave-falsa-de-teste' || vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
