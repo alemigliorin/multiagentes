@@ -133,7 +133,7 @@ As sessões são armazenadas na tabela `ai.sessions` e as aprovações de ferram
 
 ### API v2 (LangGraph) — protótipo
 
-Roda em `http://127.0.0.1:8001` (`uv run servidor_v2.py`). Especialistas ligados ao orquestrador: **Pesquisador**, **Copywriter** (base de roteiros de criadores, tabela `langgraph.transcricoes`), **Jurídico**, **Criador de Experts** e **Agente de PDF** (busca por significado nos documentos do usuário).
+Roda em `http://127.0.0.1:8001` (`uv run servidor_v2.py`). Especialistas ligados ao orquestrador: **Pesquisador**, **Copywriter** (base de roteiros de criadores, tabela `langgraph.transcricoes`), **Jurídico**, **Criador de Experts**, **Agente de PDF** (busca por significado nos documentos do usuário) e **Criador de Mídia** (imagens com Imagen 4 e vídeos com Veo 3.1; sem `GOOGLE_API_KEY` ele avisa que a geração está indisponível).
 
 Todas as rotas, menos `/health`, exigem `Authorization: Bearer <access_token do Supabase>`. Sem token ou com token inválido/expirado → `401`. Cada usuário só vê e apaga as próprias conversas (conversa de outro → `404`).
 
@@ -170,6 +170,13 @@ Eventos, na ordem em que podem chegar:
 - **`POST /v2/documentos`** (multipart, campo `arquivo`) — indexa o PDF na base do usuário: texto por página, trechos de até 1.500 caracteres com 200 de sobreposição, embeddings `text-embedding-3-small`. Resposta `201` com `documento_id`, `nome`, `paginas`, `trechos`.
 - **`POST /v2/documentos/extrair`** — só extrai o texto (até 90 mil caracteres, `truncado` indica corte), para anexar a uma mensagem. Mensagens aceitam até 100 mil caracteres.
 - **`GET /v2/documentos`** — documentos do usuário. **`DELETE /v2/documentos/{id}`** — apaga o documento e seus trechos (`404` se for de outro usuário).
+
+**Mídia** — arquivos no bucket privado `midia` do Supabase Storage, em `<usuario_id>/...`; a política do bucket só deixa cada usuário acessar a própria pasta, e o backend usa o token do próprio usuário (não há chave de serviço). Vídeos são gerados em segundo plano pelo Google: o Criador de Mídia devolve um ID e consulta depois com `consultar_status_video`.
+- **`GET /v2/midia`** — imagens e vídeos do usuário (`estado`: pronta, processando ou falhou), com links assinados válidos por 7 dias.
+
+**Transcrições de criadores** (base de roteiros do Copywriter):
+- **`POST /v2/transcricoes`** (multipart: `criador` e `arquivo`) — transcreve um vídeo ou áudio (mp3, mp4, m4a, wav, webm, ogg, mpeg; até 25 MB, limite da OpenAI) e guarda só o texto. O arquivo é descartado.
+- **`GET /v2/transcricoes`** — criadores e quantidade de roteiros de cada um.
 
 **`GET /health`** — `{"status": "ok"}` (público).
 

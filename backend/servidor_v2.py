@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
@@ -17,9 +17,13 @@ from api_v2.autenticacao import Usuario, VerificadorToken, usuario_atual
 from api_v2.limites import LimitadorUso, LimiteExcedido
 from config.cors import parse_allowed_origins
 from config.settings import settings
+from dados.transcricoes import normalizar_criador
 from grafo.documentos import PdfInvalido, criar_embeddings, dividir_em_trechos, ler_pdf
 from grafo.equipe import Servicos
 from grafo.memoria import abrir_banco
+from grafo.midia.armazem import ArmazemSupabase
+from grafo.midia.gerador import GeradorGoogle
+from grafo.midia.transcritor import EXTENSOES, LIMITE_ARQUIVO, TranscritorOpenAI
 from grafo.modelos import MODELOS, ModeloInvalido, validar_modelo
 from grafo.orquestrador import Contexto, criar_orquestrador
 
@@ -53,7 +57,7 @@ async def _eventos_chat(grafo, limitador: LimitadorUso, usuario: Usuario, pedido
         async for namespace, modo, dado in grafo.astream(
             {"messages": [HumanMessage(pedido.mensagem)]},
             thread_de(usuario, conversa_id),
-            context=Contexto(usuario_id=usuario.id, modelo=modelo),
+            context=Contexto(usuario_id=usuario.id, modelo=modelo, token=usuario.token),
             stream_mode=["messages", "custom"],
             subgraphs=True,
         ):
@@ -95,20 +99,34 @@ def criar_app(
     limitador: LimitadorUso | None = None,
     documentos=None,
     embeddings=None,
+    midias=None,
+    armazem=None,
+    transcricoes=None,
+    transcritor=None,
 ) -> FastAPI:
     @asynccontextmanager
     async def ciclo_de_vida(app: FastAPI):
         app.state.verificador = verificador or VerificadorToken(settings.SUPABASE_URL)
         app.state.limitador = limitador or LimitadorUso()
-        app.state.embeddings = embeddings or criar_embeddings()
+        estado = app.state
+        estado.embeddings = embeddings or criar_embeddings()
+        estado.transcritor = transcritor or TranscritorOpenAI()
+        estado.armazem = armazem or ArmazemSupabase(settings.SUPABASE_URL, settings.SUPABASE_KEY)
         if grafo is not None:
-            app.state.grafo, app.state.conversas, app.state.documentos = grafo, conversas, documentos
+            estado.grafo, estado.conversas, estado.documentos, estado.midias, estado.transcricoes = grafo, conversas, documentos, midias, transcricoes
             yield
             return
         async with abrir_banco(settings.SUPABASE_DB_URL) as banco:
-            servicos = Servicos(transcricoes=banco.transcricoes, documentos=banco.documentos, embeddings=app.state.embeddings)
-            app.state.grafo = criar_orquestrador(checkpointer=banco.memoria, servicos=servicos)
-            app.state.conversas, app.state.documentos = banco.conversas, banco.documentos
+            servicos = Servicos(
+                transcricoes=banco.transcricoes,
+                documentos=banco.documentos,
+                embeddings=estado.embeddings,
+                midias=banco.midias,
+                armazem=estado.armazem,
+                gerador=GeradorGoogle(settings.GOOGLE_API_KEY) if settings.GOOGLE_API_KEY else None,
+            )
+            estado.grafo = criar_orquestrador(checkpointer=banco.memoria, servicos=servicos)
+            estado.conversas, estado.documentos, estado.midias, estado.transcricoes = banco.conversas, banco.documentos, banco.midias, banco.transcricoes
             yield
 
     app = FastAPI(title="Multiagentes v2 (LangGraph)", lifespan=ciclo_de_vida)
@@ -193,6 +211,34 @@ def criar_app(
         if not await request.app.state.documentos.apagar(usuario.id, documento_id):
             raise HTTPException(status_code=404, detail="Documento não encontrado")
         return Response(status_code=204)
+
+    @app.get("/v2/midia")
+    async def listar_midia(request: Request, usuario: Usuario = Depends(usuario_atual)):
+        """Imagens e vídeos do usuário, com links assinados válidos por 7 dias."""
+        itens = await request.app.state.midias.listar(usuario.id)
+        links = await request.app.state.armazem.links(usuario.token, [m["caminho"] for m in itens if m["caminho"]])
+        return {"midias": [{k: v for k, v in {**m, "url": links.get(m["caminho"])}.items() if k not in ("caminho", "operacao")} for m in itens]}
+
+    @app.get("/v2/transcricoes")
+    async def listar_criadores(request: Request, usuario: Usuario = Depends(usuario_atual)):
+        return {"criadores": await request.app.state.transcricoes.criadores(usuario.id)}
+
+    @app.post("/v2/transcricoes", status_code=201)
+    async def transcrever_video(request: Request, criador: str = Form(..., min_length=1, max_length=100), arquivo: UploadFile = File(...), usuario: Usuario = Depends(usuario_atual)):
+        """Transcreve um vídeo de criador e guarda só o texto na base de roteiros do Copywriter. O vídeo é descartado."""
+        nome = arquivo.filename or "video.mp4"
+        if not nome.lower().endswith(EXTENSOES):
+            raise HTTPException(status_code=400, detail=f"Formato não aceito. Use: {', '.join(EXTENSOES)}.")
+        conteudo = await _ler_upload(arquivo, LIMITE_ARQUIVO)
+        try:
+            texto = await request.app.state.transcritor.transcrever(nome, conteudo)
+        except Exception as e:
+            log.exception("Falha na transcrição")
+            raise HTTPException(status_code=502, detail="Não foi possível transcrever o arquivo.") from e
+        if not texto:
+            raise HTTPException(status_code=422, detail="Nenhuma fala encontrada no arquivo.")
+        await request.app.state.transcricoes.adicionar(usuario.id, criador, nome, texto)
+        return {"criador": normalizar_criador(criador), "video": nome, "caracteres": len(texto)}
 
     return app
 

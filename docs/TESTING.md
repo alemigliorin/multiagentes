@@ -155,6 +155,7 @@ Se qualquer etapa falhar, o build é bloqueado e as imagens não são publicadas
 | `api_v2/` — validação de token, limites de uso, registro de conversas | Unit (`tests/api_v2/`) | 15 casos |
 | `grafo/equipe.py`, `dados/transcricoes.py`, importação de transcrições | Unit (`tests/grafo/test_equipe.py`) | 6 casos |
 | Documentos: leitura de PDF, trechos, busca por usuário, rotas, limites de upload, migração | Unit + Integration (`tests/grafo/test_documentos.py`) | 11 casos |
+| Mídia e transcrições: imagem, vídeo em etapas, isolamento por usuário, sem chave, rotas | Unit + Integration (`tests/grafo/test_midia.py`) | 11 casos |
 
 ### Testes do backend v2 (`tests/grafo/`)
 

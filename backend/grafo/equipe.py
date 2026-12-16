@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from grafo.especialistas.base import criar_especialista
 from grafo.ferramentas.busca import busca_profunda, busca_rapida
 from grafo.ferramentas.documentos import ferramentas_documentos
+from grafo.ferramentas.midia import ferramentas_midia
 from grafo.ferramentas.transcricoes import ferramentas_transcricoes
 
 
@@ -16,6 +17,9 @@ class Servicos:
     transcricoes: object | None = None
     documentos: object | None = None
     embeddings: object | None = None
+    midias: object | None = None
+    armazem: object | None = None
+    gerador: object | None = None  # None quando falta GOOGLE_API_KEY: as ferramentas avisam que a mídia está indisponível
 
 
 @dataclass
@@ -58,6 +62,12 @@ EQUIPE: list[Especialista] = [
         "Agente de PDF",
         ("Delega ao Agente de PDF consultas a documentos internos (PDFs) já carregados no sistema: relatórios, resultados financeiros, balanços. Use ANTES de pesquisar na internet quando o pedido citar relatórios, PDFs ou resultados de uma empresa em um período."),
         lambda servicos: ferramentas_documentos(servicos.documentos, servicos.embeddings) if servicos.documentos else [],
+    ),
+    Especialista(
+        "criador_midia",
+        "Criador de Mídia",
+        ("Delega ao Criador de Mídia a criação de imagens e vídeos curtos, e a consulta de vídeos em produção (passe o ID do vídeo). Descreva o que deve aparecer, o tom visual e o formato (quadrado, horizontal ou vertical)."),
+        lambda servicos: ferramentas_midia(servicos.midias, servicos.armazem, servicos.gerador) if servicos.midias else [],
     ),
 ]
 

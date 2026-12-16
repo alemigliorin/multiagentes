@@ -97,7 +97,12 @@ backend/
 │   ├── ferramentas/
 │   │   ├── busca.py            # busca_rapida / busca_profunda (Tavily → DuckDuckGo)
 │   │   ├── transcricoes.py     # listar_criadores / roteiros_do_criador (Copywriter)
-│   │   └── documentos.py       # listar_documentos / buscar_nos_documentos (Agente de PDF)
+│   │   ├── documentos.py       # listar_documentos / buscar_nos_documentos (Agente de PDF)
+│   │   └── midia.py            # gerar_imagem / gerar_video / consultar_status_video (Criador de Mídia)
+│   ├── midia/
+│   │   ├── armazem.py          # Supabase Storage (bucket privado `midia`) com o token do usuário
+│   │   ├── gerador.py          # Imagen 4 e Veo 3.1 (google-genai)
+│   │   └── transcritor.py      # Transcrição de vídeos de criadores (gpt-4o-mini-transcribe)
 │   ├── documentos.py           # Leitura de PDF (pypdf), divisão em trechos e embeddings (text-embedding-3-small)
 │   ├── especialistas/
 │   │   ├── base.py             # criar_especialista e ferramenta_de_delegacao (acionar_<nome>)
@@ -105,7 +110,8 @@ backend/
 │   └── orquestrador.py         # Agente principal; uma ferramenta acionar_<nome> por especialista
 ├── dados/
 │   ├── transcricoes.py         # Tabela langgraph.transcricoes (roteiros de criadores, por usuário)
-│   └── documentos.py           # Tabelas langgraph.documentos e trechos (pgvector, índice HNSW por cosseno)
+│   ├── documentos.py           # Tabelas langgraph.documentos e trechos (pgvector, índice HNSW por cosseno)
+│   └── midias.py               # Tabela langgraph.midias, bucket privado `midia` e sua política por pasta
 ├── api_v2/
 │   ├── autenticacao.py         # Valida o token do Supabase (ES256, chaves públicas via JWKS)
 │   ├── conversas.py            # Tabela langgraph.conversas: dono, título e datas

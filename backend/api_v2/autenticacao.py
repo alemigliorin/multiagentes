@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import jwt
 from fastapi import Depends, HTTPException, Request
@@ -19,6 +19,7 @@ TOLERANCIA_RELOGIO = 30  # segundos: o relógio do Supabase e o do servidor nunc
 class Usuario:
     id: str
     email: str | None = None
+    token: str | None = field(default=None, repr=False, compare=False)  # repassado ao Storage, que aplica as políticas do usuário
 
 
 class VerificadorToken:
@@ -39,7 +40,7 @@ class VerificadorToken:
             leeway=TOLERANCIA_RELOGIO,
             options={"require": ["exp", "sub", "iss", "aud"]},
         )
-        return Usuario(id=dados["sub"], email=dados.get("email"))
+        return Usuario(id=dados["sub"], email=dados.get("email"), token=token)
 
 
 _bearer = HTTPBearer(auto_error=False)

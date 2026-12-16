@@ -14,6 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from api_v2.conversas import ConversasPostgres
 from dados.documentos import DocumentosPostgres
+from dados.midias import MidiasPostgres
 from dados.transcricoes import TranscricoesPostgres
 
 SCHEMA = "langgraph"
@@ -25,6 +26,7 @@ class Banco:
     conversas: ConversasPostgres
     transcricoes: TranscricoesPostgres
     documentos: DocumentosPostgres
+    midias: MidiasPostgres
 
 
 async def _usar_schema(conn: AsyncConnection) -> None:
@@ -47,8 +49,8 @@ async def abrir_banco(db_url: str) -> AsyncIterator[Banco]:
     async with pool:
         memoria = AsyncPostgresSaver(pool)
         await memoria.setup()
-        banco = Banco(memoria=memoria, conversas=ConversasPostgres(pool), transcricoes=TranscricoesPostgres(pool), documentos=DocumentosPostgres(pool))
-        for repositorio in (banco.conversas, banco.transcricoes, banco.documentos):
+        banco = Banco(memoria=memoria, conversas=ConversasPostgres(pool), transcricoes=TranscricoesPostgres(pool), documentos=DocumentosPostgres(pool), midias=MidiasPostgres(pool))
+        for repositorio in (banco.conversas, banco.transcricoes, banco.documentos, banco.midias):
             await repositorio.preparar()
         await _ligar_rls(pool)
         yield banco
