@@ -6,7 +6,7 @@ echo =======================================================
 echo.
 echo Este script usa o arquivo docker-compose.prod.yml para 
 echo buildar as imagens localmente e confirmar que estao prontas
-echo para ir para a producao.
+echo para ir para a produção.
 echo.
 
 if not exist .env (
@@ -16,11 +16,11 @@ if not exist .env (
     exit /b 1
 )
 
-echo [1/4] Limpando eventuais sessoes anteriores do compose de producao...
+echo [1/4] Limpando eventuais sessoes anteriores do compose de produção...
 wsl docker compose -f docker-compose.prod.yml down
 
 echo.
-echo [2/4] Buildando as imagens de producao...
+echo [2/4] Buildando as imagens de produção...
 wsl docker compose -f docker-compose.prod.yml build
 if errorlevel 1 (
     echo [ERRO] Falha no build! Corrija os erros e tente novamente.

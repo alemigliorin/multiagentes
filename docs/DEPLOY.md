@@ -137,7 +137,7 @@ merge na main
                                                        ↓
   imagens do backend e do frontend publicadas no GHCR, marcadas com o commit
                                                        ↓
-  espera a aprovação no ambiente "producao" (um clique no GitHub)
+  espera a aprovação no ambiente "produção" (um clique no GitHub)
                                                        ↓
   SSH na VPS: scripts/deploy.sh <commit> baixa as imagens e sobe os containers
                                                        ↓
@@ -154,7 +154,7 @@ merge na main
 
 | Onde | O quê |
 |------|-------|
-| GitHub, ambiente `producao` (Settings → Environments) | Secrets `VPS_HOST` (IP da VPS) e `VPS_SSH_KEY` (chave privada do deploy); revisor obrigatório: você |
+| GitHub, ambiente `produção` (Settings → Environments) | Secrets `VPS_HOST` (IP da VPS) e `VPS_SSH_KEY` (chave privada do deploy); revisor obrigatório: você |
 | GitHub, variáveis do repositório (Settings → Secrets and variables → Actions → Variables) | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (públicos: vão para o navegador), `VPS_HOST_KEY` (chave pública do servidor SSH). Opcionais: `VPS_USER` (padrão `root`) e `VPS_SSH_PORT` (padrão 22) |
 | VPS, `.env` na raiz do clone | Chaves das APIs e `SUPABASE_DB_URL` (modelo em `.env.example`). Nunca sai da VPS |
 | GHCR (Packages do GitHub) | Imagens `multiagentes-backend` e `multiagentes-frontend`, públicas (não contêm segredos) |
@@ -185,7 +185,7 @@ No `.env` da VPS, compare com o `.env.example`:
 - `CORS_ORIGINS` precisa incluir `https://multiagentes.migliorinlabs.cloud`.
 
 **2. No GitHub:**
-- Settings → Environments → New environment `producao`:
+- Settings → Environments → New environment `produção`:
   - Required reviewers: você.
   - Deployment branches: `main`.
   - Environment secrets: `VPS_HOST` e `VPS_SSH_KEY`.

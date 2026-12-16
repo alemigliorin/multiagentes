@@ -1,7 +1,7 @@
 # Deploy em produção. A cada push na main:
 #   1. roda os CIs do backend e do frontend;
 #   2. monta as duas imagens e publica no GHCR, marcadas com o commit;
-#   3. espera a aprovação no ambiente "producao" (configurado no GitHub);
+#   3. espera a aprovação no ambiente "produção" (configurado no GitHub);
 #   4. pede à VPS, por SSH, para baixar e subir essa versão;
 #   5. confere que a API no ar responde com a versão nova.
 # Para voltar a uma versão anterior: Actions > Deploy > Run workflow, informando o commit.
@@ -27,7 +27,7 @@ on:
 
 # Um deploy por vez; um novo push espera o anterior terminar
 concurrency:
-  group: deploy-${{ github.event_name == 'pull_request' && github.ref || 'producao' }}
+  group: deploy-${{ github.event_name == 'pull_request' && github.ref || 'produção' }}
   cancel-in-progress: false
 
 permissions:
@@ -107,7 +107,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (needs.imagens.result == 'success' || (inputs.versao && needs.imagens.result == 'skipped')) }}
     runs-on: ubuntu-latest
     environment:
-      name: producao
+      name: produção
       url: https://multiagentes.migliorinlabs.cloud
     env:
       VERSAO: ${{ inputs.versao || github.sha }}
@@ -124,7 +124,7 @@ jobs:
           USUARIO: ${{ vars.VPS_USER || 'root' }}
           PORTA: ${{ vars.VPS_SSH_PORT || '22' }}
         run: |
-          [ -n "$HOST" ] && [ -n "$CHAVE" ] && [ -n "$CHAVE_DO_SERVIDOR" ] || { echo "Faltam VPS_HOST, VPS_SSH_KEY (secrets do ambiente producao) ou VPS_HOST_KEY (variável)."; exit 1; }
+          [ -n "$HOST" ] && [ -n "$CHAVE" ] && [ -n "$CHAVE_DO_SERVIDOR" ] || { echo "Faltam VPS_HOST, VPS_SSH_KEY (secrets do ambiente produção) ou VPS_HOST_KEY (variável)."; exit 1; }
           install -m 700 -d ~/.ssh
           printf '%s\n' "$CHAVE" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
           # Só aceita o servidor cuja chave foi copiada da própria VPS (sem confiar na primeira conexão)
