@@ -23,16 +23,23 @@ def test_token_valido_identifica_o_usuario(chave, verificador):
     assert usuario.email == "teste@exemplo.com"
 
 
+def test_tolera_pequena_diferenca_de_relogio(chave, verificador):
+    agora = int(time.time())
+
+    assert verificador.verificar(chave.token(iat=agora + 10, nbf=agora + 10)).id == USUARIO_A
+
+
 @pytest.mark.parametrize(
     "alteracoes",
     [
-        {"exp": int(time.time()) - 10},
+        {"exp": int(time.time()) - 60},
+        {"nbf": int(time.time()) + 120},
         {"aud": "anon"},
         {"iss": "https://outro-projeto.supabase.co/auth/v1"},
         {"sub": None},
         {"exp": None},
     ],
-    ids=["expirado", "publico-errado", "outro-projeto", "sem-usuario", "sem-validade"],
+    ids=["expirado", "ainda-nao-valido", "publico-errado", "outro-projeto", "sem-usuario", "sem-validade"],
 )
 def test_token_recusado(chave, verificador, alteracoes):
     with pytest.raises(jwt.PyJWTError):

@@ -12,6 +12,7 @@ log = logging.getLogger(__name__)
 
 ALGORITMOS = ["ES256", "RS256"]
 PUBLICO = "authenticated"
+TOLERANCIA_RELOGIO = 30  # segundos: o relógio do Supabase e o do servidor nunca batem exatamente
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class VerificadorToken:
             algorithms=ALGORITMOS,
             audience=PUBLICO,
             issuer=self.emissor,
+            leeway=TOLERANCIA_RELOGIO,
             options={"require": ["exp", "sub", "iss", "aud"]},
         )
         return Usuario(id=dados["sub"], email=dados.get("email"))

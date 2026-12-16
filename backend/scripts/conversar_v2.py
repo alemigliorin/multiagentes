@@ -85,7 +85,11 @@ def main() -> None:
         return
 
     with httpx.Client() as cliente:
-        padrao = cliente.get(f"{API}/v2/modelos", headers=sessao.cabecalhos()).json()["padrao"]
+        resposta = cliente.get(f"{API}/v2/modelos", headers=sessao.cabecalhos())
+        if resposta.status_code != 200:
+            print(f"A API recusou o acesso ({resposta.status_code}): {resposta.json().get('detail')}")
+            return
+        padrao = resposta.json()["padrao"]
         print(f"Conectado a {API}. Modelo: {modelo or padrao}. Comandos: /modelo <id>, /nova, /historico, /conversas, /sair\n")
         while True:
             try:
