@@ -50,8 +50,7 @@ addopts = "-v --tb=short"
 [tool.coverage.run]
 omit = [
     "main.py",
-    "test_media.py",
-    "test_orq.py",
+    "scripts/*",
     "tests/*"
 ]
 
