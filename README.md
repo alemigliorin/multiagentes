@@ -62,8 +62,8 @@ pnpm dev
 | `test.bat` | Roda o pytest com cobertura (Windows) |
 | `backend/scripts/conversar.py` | Chat de terminal com a API (faz login com a sua conta) |
 | `backend/scripts/migracoes/` | Importação das transcrições antigas (`transcricoes.json`) para o banco |
-| `quality.bat` | Linting, segurança e auditoria de deps |
-| `scripts/validate-local.bat` | Simula build de produção localmente |
+| `quality.bat` | Linting, segurança e auditoria de deps (Windows) |
+| `scripts/deploy.sh` | Roda na VPS: sobe uma versão já publicada (normalmente chamado pelo GitHub Actions) |
 
 ## Testes
 
@@ -74,12 +74,13 @@ uv run pytest
 
 Nenhum teste chama serviços reais. Detalhes em [docs/TESTING.md](docs/TESTING.md).
 
-## Verificação Antes do Push
+## Do PR à produção
 
-```powershell
-.\scripts\verify-build.bat
-```
-*(Se tudo der certo no GitHub, não se esqueça de validar o Docker rodando `.\scripts\validate-local.bat` antes de puxar na Hostinger)*
+1. Abra um PR para a `main`: o GitHub roda os testes do que mudou (e monta as imagens Docker, se o PR mexer nelas).
+2. Faça o merge: o GitHub testa de novo, publica as imagens e pede a sua aprovação.
+3. Aprove: a VPS baixa e sobe a versão nova; o deploy confere `/health` e o site.
+
+Detalhes, volta de versão e configuração em [docs/DEPLOY.md](docs/DEPLOY.md#deploy-contínuo--github-actions).
 
 
 ## Stack Resumida

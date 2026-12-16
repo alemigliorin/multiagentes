@@ -220,11 +220,14 @@ O script:
 
 ## Verificação Pré-push
 
-Simula o build do GitHub Actions localmente antes de fazer push:
+Os mesmos passos do CI, localmente:
 
-```powershell
-.\scripts\verify-build.bat
+```bash
+cd backend && uv run ruff format --check . && uv run ruff check . && uv run pytest
+cd frontend && pnpm run validate && pnpm run build
 ```
+
+As imagens Docker são montadas pelo GitHub nos PRs que mexem nelas; não é preciso Docker no Mac.
 
 ---
 
@@ -232,20 +235,13 @@ Simula o build do GitHub Actions localmente antes de fazer push:
 
 ### "URL and Key are required" (Supabase)
 
-O Next.js foi compilado sem as variáveis de ambiente.
+O frontend foi montado sem as variáveis `NEXT_PUBLIC_SUPABASE_*`, que entram na imagem durante o build no GitHub Actions.
 
-**Causa:** Secrets não configurados no GitHub Actions ou cache de imagem antiga.
+**Solução:** confira as variáveis do repositório (Settings → Secrets and variables → Actions → Variables) e rode o deploy de novo (Actions → Deploy → Run workflow). O build falha cedo, com aviso, se alguma estiver faltando.
 
-**Solução — rebuild sem cache na VPS:**
+**Verificar variáveis do backend no container:**
 ```bash
-docker compose -f docker-compose.prod.yml build --no-cache frontend
-docker compose -f docker-compose.prod.yml up -d frontend
-```
-
-**Verificar variáveis no container:**
-```bash
-docker exec -it multiagentes-frontend-1 env | grep SUPABASE
-docker exec -it multiagentes-backend-1 env | grep SUPABASE
+docker exec multiagentes-backend-1 env | grep -c SUPABASE   # conta as variáveis, sem mostrar valores
 ```
 
 ### Backend não sobe: erro de conexão com o Postgres

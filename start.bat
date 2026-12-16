@@ -9,7 +9,7 @@ echo.
 :: 0. Parar instancias anteriores (evita duplicatas)
 echo [0/3] Encerrando instancias anteriores...
 taskkill /F /T /FI "WINDOWTITLE eq Backend API*" >nul 2>&1
-taskkill /F /T /FI "WINDOWTITLE eq Agent UI*" >nul 2>&1
+taskkill /F /T /FI "WINDOWTITLE eq Frontend*" >nul 2>&1
 for /f "tokens=5" %%a in ('netstat -a -n -o ^| findstr "LISTENING" ^| findstr ":8000 "') do (
     taskkill /F /PID %%a >nul 2>&1
 )
@@ -35,8 +35,8 @@ echo [1/3] Instancias anteriores encerradas.
 echo [2/3] Iniciando Backend API (Porta 8000)...
 start "Backend API" cmd /k "cd /d %~dp0backend && uv run main.py"
 
-echo [3/3] Iniciando Agent UI (Next.js - Porta 3000)...
-start "Agent UI (Next.js)" cmd /k "cd /d %~dp0frontend && npm run dev"
+echo [3/3] Iniciando Frontend (Next.js - Porta 3000)...
+start "Frontend (Next.js)" cmd /k "cd /d %~dp0frontend && pnpm dev"
 
 echo.
 echo Servidores em processo de inicializacao!

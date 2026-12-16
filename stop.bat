@@ -6,7 +6,7 @@ echo.
 
 echo [1/4] Fechando janelas dos terminais...
 taskkill /F /T /FI "WINDOWTITLE eq Backend API*" >nul 2>&1
-taskkill /F /T /FI "WINDOWTITLE eq Agent UI*" >nul 2>&1
+taskkill /F /T /FI "WINDOWTITLE eq Frontend*" >nul 2>&1
 
 echo [2/4] Matando processos Python/Uvicorn na porta 8000...
 for /f "tokens=5" %%a in ('netstat -a -n -o ^| findstr "LISTENING" ^| findstr ":8000 "') do (

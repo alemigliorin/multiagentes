@@ -76,7 +76,7 @@ Base de roteiros do Copywriter.
 
 ### Saúde
 
-**`GET /health`** — `{"status": "ok"}` (público).
+**`GET /health`** — `{"status": "ok", "versao": "<commit>"}` (público). Em produção, `versao` é o commit da imagem no ar; localmente, `local`.
 
 ## Autenticação
 

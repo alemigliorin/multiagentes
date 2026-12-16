@@ -1,122 +1,44 @@
-# Agent UI
+# Multiagentes — Frontend
 
-A modern chat interface for AgentOS built with Next.js, Tailwind CSS, and TypeScript. This template provides a ready-to-use UI for connecting to and interacting with your AgentOS instances through the Agno platform.
+Interface de chat do Multiagentes: login pelo Supabase, conversas com o orquestrador, aviso de qual especialista está trabalhando, envio de PDFs e vídeos e galeria de mídia.
 
-<img src="https://agno-public.s3.us-east-1.amazonaws.com/assets/agent_ui_banner.svg" alt="agent-ui" style="border-radius: 10px; width: 100%; max-width: 800px;" />
+Next.js 16 (App Router), React 18, TypeScript, Tailwind CSS, Zustand e nuqs. Fala só com o backend do projeto (`/v2/...`), mandando o token do Supabase em cada chamada.
 
-## Features
+## Rodar
 
-- 🔗 **AgentOS Integration**: Seamlessly connect to local and live AgentOS instances
-- 💬 **Modern Chat Interface**: Clean design with real-time streaming support
-- 🧩 **Tool Calls Support**: Visualizes agent tool calls and their results
-- 🧠 **Reasoning Steps**: Displays agent reasoning process (when available)
-- 📚 **References Support**: Show sources used by the agent
-- 🖼️ **Multi-modality Support**: Handles various content types including images, video, and audio
-- 🎨 **Customizable UI**: Built with Tailwind CSS for easy styling
-- 🧰 **Built with Modern Stack**: Next.js, TypeScript, shadcn/ui, Framer Motion, and more
-
-## Version Support
-
-- **Main Branch**: Supports Agno v2.x (recommended)
-- **v1 Branch**: Supports Agno v1.x for legacy compatibility
-
-## Getting Started
-
-### Prerequisites
-
-Before setting up Agent UI, you need a running AgentOS instance. If you haven't created one yet, check out our [Creating Your First OS](/agent-os/creating-your-first-os) guide.
-
-> **Note**: Agent UI connects to AgentOS instances through the Agno platform. Make sure your AgentOS is running before attempting to connect.
-
-### Installation
-
-### Automatic Installation (Recommended)
+Pré-requisitos: Node 22 e pnpm (a versão fica fixada em `package.json`, campo `packageManager`).
 
 ```bash
-npx create-agent-ui@latest
-```
-
-### Manual Installation
-
-1. Clone the repository:
-
-```bash
-git clone https://github.com/agno-agi/agent-ui.git
-cd agent-ui
-```
-
-2. Install dependencies:
-
-```bash
+cp .env.example .env.local   # preencha a URL e a chave pública do Supabase
 pnpm install
+pnpm dev                     # http://localhost:3000
 ```
 
-3. Start the development server:
+O backend precisa estar em `http://localhost:8000`. Para subir os dois juntos, use `./start.sh` na raiz do projeto.
+
+## Verificar
 
 ```bash
-pnpm dev
+pnpm run validate            # ESLint, Prettier e tipos
+pnpm run build
+pnpm exec playwright test    # E2E; precisa do Chromium do Playwright e da porta 3000 livre
 ```
 
-4. Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Onde está o quê
 
-## Connecting to Your AgentOS
+| Pasta | Conteúdo |
+|-------|----------|
+| `src/app/` | Páginas: `/` (chat) e `/login` |
+| `src/api/v2.ts` | Chamadas à API e leitor do streaming (SSE) |
+| `src/hooks/useConversa.ts` | Abrir, criar e enviar mensagens nas conversas |
+| `src/store.ts` | Estado da tela (Zustand) |
+| `src/components/chat/` | Lateral, área do chat e mensagens |
+| `src/components/ui/` | Componentes de interface (botões, menus, Markdown) |
+| `src/utils/supabase/` | Clientes do Supabase e o proxy que exige login |
+| `e2e/` | Teste do Playwright |
 
-Agent UI connects directly to your AgentOS instance, allowing you to interact with your agents through a modern chat interface.
+Arquitetura completa em [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) e deploy em [`docs/DEPLOY.md`](../docs/DEPLOY.md).
 
-> **Prerequisites**: You need a running AgentOS instance before you can connect Agent UI to it. If you haven't created one yet, check out our [Creating Your First OS](https://docs.agno.com/agent-os/creating-your-first-os) guide.
+## Origem
 
-## Step-by-Step Connection Process
-
-### 1. Configure the Endpoint
-
-By default, Agent UI connects to `http://localhost:7777`. You can easily change this by:
-
-1. Hovering over the endpoint URL in the left sidebar
-2. Clicking the edit option to modify the connection settings
-
-### 2. Choose Your Environment
-
-- **Local Development**: Use `http://localhost:7777` (default) or your custom local port
-- **Production**: Enter your production AgentOS HTTPS URL
-
-> **Warning**: Make sure your AgentOS is actually running on the specified endpoint before attempting to connect.
-
-### 3. Configure Authentication (Optional)
-
-If your AgentOS instance requires authentication, you can configure it in two ways:
-
-#### Option 1: Environment Variable (Recommended)
-
-Set the `OS_SECURITY_KEY` environment variable:
-
-```bash
-# In your .env.local file or shell environment
-NEXT_PUBLIC_OS_SECURITY_KEY=your_auth_token_here
-```
-
-> **Note**: This uses the same environment variable as AgentOS, so if you're running both on the same machine, you only need to set it once. The token will be automatically loaded when the application starts.
-
-#### Option 2: UI Configuration
-
-1. In the left sidebar, locate the "Auth Token" section
-2. Click on the token field to edit it
-3. Enter your authentication token
-4. The token will be securely stored and included in all API requests
-
-> **Security Note**: Authentication tokens are stored locally in global store and are included as Bearer tokens in API requests to your AgentOS instance.
-
-### 4. Test the Connection
-
-Once you've configured the endpoint:
-
-1. The Agent UI will automatically attempt to connect to your AgentOS
-2. If successful, you'll see your agents available in the chat interface
-3. If there are connection issues, check that your AgentOS is running and accessible. Check out the troubleshooting guide [here](https://docs.agno.com/faq/agentos-connection)
-
-## Contributing
-
-Contributions are welcome! Please see [CONTRIBUTING.md](./CONTRIBUTING.md) for contribution guidelines.
-
-## License
-
-This project is licensed under the [MIT License](./LICENSE).
+O frontend começou como o template Agent UI da Agno (licença MIT, em `LICENSE`) e foi reescrito para a API própria do projeto.

@@ -65,7 +65,7 @@ backend/
 ├── prompts/                    # Um .md por agente
 ├── scripts/
 │   ├── conversar.py            # Chat de terminal (faz login com a sua conta)
-│   └── migracoes/              # Importação dos dados da versão Agno
+│   └── migracoes/              # Importação das transcrições antigas (transcricoes.json)
 └── tests/
     ├── api_v2/                 # Token, limites, conversas
     ├── grafo/                  # Orquestrador, equipe, documentos, mídia, servidor
