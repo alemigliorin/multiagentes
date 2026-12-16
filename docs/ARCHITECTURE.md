@@ -99,7 +99,7 @@ frontend/
 
 ### Autenticação (`api_v2/autenticacao.py`)
 
-O Supabase deste projeto assina os tokens com chave assimétrica (ES256). O backend baixa as chaves públicas do JWKS uma vez por hora e valida localmente assinatura, validade (tolerância de 30 s de relógio), emissor (o projeto) e público (`authenticated`), sem chamar o Supabase a cada pedido. Um logout só invalida o token quando ele expira (até 1 hora). O cadastro está desligado no Supabase: o acesso é só por convite.
+O Supabase deste projeto assina os tokens com chave assimétrica (ES256). O backend baixa as chaves públicas do JWKS uma vez por hora e valida localmente assinatura, validade (tolerância de 30 s de relógio), emissor (o projeto) e público (`authenticated`), sem chamar o Supabase a cada pedido. Um logout só invalida o token quando ele expira (até 1 hora). O cadastro está desligado no Supabase: o acesso é só por convite. As contas são compartilhadas com outros apps no mesmo Supabase, então o token também precisa trazer `multiagentes` em `app_metadata.apps` (campo que só o servidor altera); sem isso, `403`.
 
 ### Mídia (`grafo/midia/`, `dados/midias.py`)
 

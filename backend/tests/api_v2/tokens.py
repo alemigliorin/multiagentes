@@ -20,7 +20,15 @@ class ChaveTeste:
 
     def token(self, sub: str = USUARIO_A, **alteracoes) -> str:
         agora = int(time.time())
-        dados = {"sub": sub, "email": "teste@exemplo.com", "aud": "authenticated", "iss": EMISSOR, "iat": agora, "exp": agora + 3600}
+        dados = {
+            "sub": sub,
+            "email": "teste@exemplo.com",
+            "aud": "authenticated",
+            "iss": EMISSOR,
+            "iat": agora,
+            "exp": agora + 3600,
+            "app_metadata": {"apps": ["multiagentes"]},
+        }
         dados.update(alteracoes)
         dados = {k: v for k, v in dados.items() if v is not None}
         return jwt.encode(dados, self.privada, algorithm="ES256", headers={"kid": "teste"})

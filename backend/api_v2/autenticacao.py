@@ -13,6 +13,11 @@ log = logging.getLogger(__name__)
 ALGORITMOS = ["ES256", "RS256"]
 PUBLICO = "authenticated"
 TOLERANCIA_RELOGIO = 30  # segundos: o relógio do Supabase e o do servidor nunca batem exatamente
+APP = "multiagentes"  # contas do mesmo Supabase servem a mais de um app; app_metadata.apps diz quais cada uma usa
+
+
+class SemAcesso(Exception):
+    """Token válido, mas a conta não tem permissão para este app."""
 
 
 @dataclass(frozen=True)
@@ -40,6 +45,9 @@ class VerificadorToken:
             leeway=TOLERANCIA_RELOGIO,
             options={"require": ["exp", "sub", "iss", "aud"]},
         )
+        apps = (dados.get("app_metadata") or {}).get("apps") or []
+        if APP not in apps:
+            raise SemAcesso(dados["sub"])
         return Usuario(id=dados["sub"], email=dados.get("email"), token=token)
 
 
@@ -62,3 +70,6 @@ async def usuario_atual(request: Request, credenciais: HTTPAuthorizationCredenti
     except jwt.PyJWTError as e:
         log.info("Token recusado: %s", e)
         raise _nao_autorizado("Token inválido ou expirado") from e
+    except SemAcesso as e:
+        log.info("Conta sem acesso ao %s: %s", APP, e)
+        raise HTTPException(status_code=403, detail="Sua conta não tem acesso ao Multiagentes.") from e

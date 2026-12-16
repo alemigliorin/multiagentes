@@ -87,6 +87,14 @@ def test_token_de_outra_chave_e_recusado(cliente):
     assert cliente.get("/v2/modelos", headers={"Authorization": f"Bearer {ChaveTeste().token()}"}).status_code == 401
 
 
+def test_conta_sem_permissao_do_multiagentes_recebe_403(cliente, chave):
+    token = chave.token(app_metadata={"apps": ["viagens"]})
+    resposta = cliente.get("/v2/modelos", headers={"Authorization": f"Bearer {token}"})
+
+    assert resposta.status_code == 403
+    assert resposta.json() == {"detail": "Sua conta não tem acesso ao Multiagentes."}
+
+
 def test_chat_transmite_eventos_na_ordem(cliente, usuario_a):
     resposta = conversar(cliente, usuario_a)
 

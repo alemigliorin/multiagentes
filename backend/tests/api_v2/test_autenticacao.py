@@ -3,6 +3,7 @@ import time
 import jwt
 import pytest
 
+from api_v2.autenticacao import SemAcesso
 from tests.api_v2.tokens import USUARIO_A, ChaveTeste, verificador_de_teste
 
 
@@ -61,3 +62,17 @@ def test_token_com_segredo_compartilhado_e_recusado(verificador):
 def test_texto_qualquer_e_recusado(verificador):
     with pytest.raises(jwt.PyJWTError):
         verificador.verificar("nao-e-um-token")
+
+
+@pytest.mark.parametrize(
+    "app_metadata",
+    [None, {}, {"apps": []}, {"apps": ["viagens"]}],
+    ids=["sem-app-metadata", "vazio", "nenhum-app", "so-viagens"],
+)
+def test_conta_sem_permissao_do_multiagentes_e_recusada(chave, verificador, app_metadata):
+    with pytest.raises(SemAcesso):
+        verificador.verificar(chave.token(app_metadata=app_metadata))
+
+
+def test_conta_com_mais_de_um_app_e_aceita(chave, verificador):
+    assert verificador.verificar(chave.token(app_metadata={"apps": ["viagens", "multiagentes"]})).id == USUARIO_A

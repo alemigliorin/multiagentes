@@ -40,11 +40,27 @@ async function lerErro(resposta: Response): Promise<ErroApi> {
   return new ErroApi(resposta.status, detalhe || `Erro ${resposta.status}`)
 }
 
+/**
+ * Chama a API com o token da sessão. Num 403, renova a sessão e tenta mais uma vez: a permissão de
+ * acesso (app_metadata) vai dentro do token, e um token emitido antes de ela ser dada ainda não a traz.
+ */
+async function enviar(
+  caminho: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  const tentar = async () =>
+    fetch(`${API_URL}${caminho}`, {
+      ...init,
+      headers: { ...(await cabecalhos()), ...(init.headers || {}) }
+    })
+  const resposta = await tentar()
+  if (resposta.status !== 403) return resposta
+  const { error } = await createClient().auth.refreshSession()
+  return error ? resposta : tentar()
+}
+
 async function pedir<T>(caminho: string, init: RequestInit = {}): Promise<T> {
-  const resposta = await fetch(`${API_URL}${caminho}`, {
-    ...init,
-    headers: { ...(await cabecalhos()), ...(init.headers || {}) }
-  })
+  const resposta = await enviar(caminho, init)
   if (!resposta.ok) throw await lerErro(resposta)
   return (resposta.status === 204 ? undefined : await resposta.json()) as T
 }
@@ -108,10 +124,9 @@ export async function conversar(
   aoReceber: (evento: EventoChat) => void,
   sinal?: AbortSignal
 ): Promise<void> {
-  const resposta = await fetch(`${API_URL}/v2/chat`, {
+  const resposta = await enviar('/v2/chat', {
     method: 'POST',
     headers: {
-      ...(await cabecalhos()),
       'Content-Type': 'application/json',
       Accept: 'text/event-stream'
     },

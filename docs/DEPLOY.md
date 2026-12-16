@@ -49,6 +49,15 @@ LANGSMITH_API_KEY=
 Na primeira subida, o backend cria sozinho (de forma idempotente): o schema `langgraph`, as tabelas do checkpointer e as do sistema, o RLS de todas elas e o bucket privado `midia` com a política "cada usuário na própria pasta". Não há passo manual no painel, exceto:
 
 - **Authentication → Sign In / Providers → Allow new users to sign up: desligado.** O acesso é só por convite (Authentication → Users → Invite).
+- **Permissão por app.** As contas do Supabase são compartilhadas com outros apps (como o portal de viagens). Para uma conta usar o Multiagentes, ela precisa de `multiagentes` em `app_metadata.apps`. No SQL Editor:
+
+  ```sql
+  update auth.users
+  set raw_app_meta_data = raw_app_meta_data || '{"apps": ["multiagentes"]}'::jsonb
+  where email = 'pessoa@exemplo.com';
+  ```
+
+  Isso substitui a lista: para manter outros apps, liste todos (por exemplo `["multiagentes", "viagens"]`). Vale no próximo token da pessoa (até 1 hora, ou ao entrar de novo).
 
 ### Frontend (injetado em build time)
 

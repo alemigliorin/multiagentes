@@ -22,7 +22,7 @@ Os especialistas usam `DEFAULT_MODEL_ID`, não guardam memória entre chamadas e
 
 ## API
 
-Roda em `http://127.0.0.1:8000` (`uv run main.py`). Todas as rotas, menos `/health`, exigem `Authorization: Bearer <access_token do Supabase>`. Sem token ou com token inválido/expirado → `401`. Cada usuário só vê e altera os próprios dados (de outro usuário → `404`).
+Roda em `http://127.0.0.1:8000` (`uv run main.py`). Todas as rotas, menos `/health`, exigem `Authorization: Bearer <access_token do Supabase>`. Sem token ou com token inválido/expirado → `401`. Conta sem a permissão `multiagentes` → `403`. Cada usuário só vê e altera os próprios dados (de outro usuário → `404`).
 
 **Limites por usuário:** uma resposta em andamento por vez e até 30 mensagens por minuto; acima disso → `429`. CORS liberado só para as origens de `CORS_ORIGINS`.
 
@@ -80,7 +80,7 @@ Base de roteiros do Copywriter.
 
 ## Autenticação
 
-Login por e-mail e senha no Supabase Auth, só por convite (cadastro desligado no painel do Supabase). O frontend guarda a sessão em cookies e envia o `access_token` a cada chamada; o backend valida o token localmente (veja [ARCHITECTURE.md](ARCHITECTURE.md#autenticação-api_v2autenticacaopy)).
+Login por e-mail e senha no Supabase Auth, só por convite (cadastro desligado no painel do Supabase). As mesmas contas servem a outros apps da família (como o portal de viagens); quem usa o Multiagentes é quem tem `multiagentes` em `app_metadata.apps`. Num `403`, o frontend renova a sessão e tenta uma vez, porque a permissão vai dentro do token e um token antigo ainda não a traz. O frontend guarda a sessão em cookies e envia o `access_token` a cada chamada; o backend valida o token localmente (veja [ARCHITECTURE.md](ARCHITECTURE.md#autenticação-api_v2autenticacaopy)).
 
 ## Frontend
 

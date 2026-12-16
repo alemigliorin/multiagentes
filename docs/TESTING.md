@@ -57,12 +57,12 @@ uv run pytest tests/grafo/test_midia.py -k video
 | Módulo | Tipo | Casos |
 |--------|------|-------|
 | `config/cors.py` | Unit (`tests/unit/`) | 10 |
-| `api_v2/` — validação de token, limites de uso, registro de conversas | Unit (`tests/api_v2/`) | 17 |
+| `api_v2/` — validação de token, permissão por app, limites de uso, registro de conversas | Unit (`tests/api_v2/`) | 22 |
 | `grafo/` — orquestrador, delegação, memória, troca de modelo, busca | Unit (`test_orquestrador.py`, `test_busca.py`, `test_modelos.py`) | 14 |
 | `grafo/equipe.py`, `dados/transcricoes.py`, importação de transcrições | Unit (`tests/grafo/test_equipe.py`) | 6 |
 | Documentos: leitura de PDF, trechos, busca por usuário, rotas, limites de upload | Unit + Integration (`tests/grafo/test_documentos.py`) | 10 |
 | Mídia e transcrições: imagem, vídeo em etapas, isolamento por usuário, sem chave, rotas | Unit + Integration (`tests/grafo/test_midia.py`) | 11 |
-| `main.py` — login obrigatório, isolamento entre usuários, eventos SSE, validação, limites, CORS, versão no `/health` | Integration (`tests/grafo/test_servidor.py`) | 20 |
+| `main.py` — login obrigatório, isolamento entre usuários, eventos SSE, validação, limites, CORS, versão no `/health`, 403 sem permissão | Integration (`tests/grafo/test_servidor.py`) | 21 |
 
 ### Próximos testes a implementar
 
