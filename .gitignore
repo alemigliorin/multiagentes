@@ -12,3 +12,22 @@ wheels/
 
 # Temporary generated files
 backend/tmp/
+
+# macOS
+.DS_Store
+
+# Dados locais (vídeos e transcrições de criadores): não versionar
+backend/videos/
+backend/transcricoes.json
+
+# Artefatos gerados
+.coverage
+*.log
+backend/openapi.json
+backend/tmp_openapi.json
+backend/pytest_out.txt
+backend/reqs*.txt
+reqs.txt
+
+# Arquivos de versão do npm: o projeto usa pnpm
+package-lock.json
