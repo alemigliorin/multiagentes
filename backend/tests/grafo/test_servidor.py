@@ -67,6 +67,11 @@ def test_health_e_publico(cliente):
     assert cliente.get("/health").status_code == 200
 
 
+def test_health_informa_a_versao_da_imagem(cliente, monkeypatch):
+    monkeypatch.setenv("VERSAO", "abc1234")
+    assert cliente.get("/health").json() == {"status": "ok", "versao": "abc1234"}
+
+
 @pytest.mark.parametrize(
     ("metodo", "rota"),
     [("get", "/v2/modelos"), ("post", "/v2/chat"), ("get", "/v2/conversas"), ("get", "/v2/conversas/c1"), ("delete", "/v2/conversas/c1")],

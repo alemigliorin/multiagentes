@@ -1,12 +1,9 @@
 name: Frontend CI
 
+# Em PRs roda sozinho; na main, quem chama é o deploy.yml (testes antes de publicar)
 on:
   workflow_dispatch:
-  push:
-    branches: [ "main" ]
-    paths:
-      - 'frontend/**'
-      - '.github/workflows/ci-frontend.yml'
+  workflow_call:
   pull_request:
     branches: [ "main" ]
     paths:

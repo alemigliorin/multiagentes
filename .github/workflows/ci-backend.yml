@@ -1,12 +1,9 @@
 name: Backend CI
 
+# Em PRs roda sozinho; na main, quem chama é o deploy.yml (testes antes de publicar)
 on:
   workflow_dispatch:
-  push:
-    branches: [ "main" ]
-    paths:
-      - 'backend/**'
-      - '.github/workflows/ci-backend.yml'
+  workflow_call:
   pull_request:
     branches: [ "main" ]
     paths:
@@ -38,7 +35,7 @@ jobs:
         run: uv sync --all-extras --dev
 
       - name: Run Pytest with Coverage
-        # Fail if coverage is under 90%
+        # Falha se a cobertura ficar abaixo de 75%
         run: uv run pytest tests/ -v --cov=. --cov-fail-under=75 --cov-report=term-missing
 
   clean-code:

@@ -2,7 +2,7 @@
 FROM python:3.12-slim AS builder
 
 # Instala o utilitário 'uv'
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /uvx /bin/
 
 WORKDIR /app
 
@@ -26,6 +26,14 @@ COPY . .
 
 # Adiciona o venv ao PATH global
 ENV PATH="/app/.venv/bin:$PATH"
+
+# Commit que gerou a imagem; o /health devolve esse valor
+ARG VERSAO=local
+ENV VERSAO=$VERSAO
+
+# Roda sem root
+RUN useradd --system --uid 1001 app
+USER app
 
 # Expõe a porta 8000
 EXPOSE 8000

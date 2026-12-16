@@ -5,7 +5,7 @@
 | Ambiente | Arquivo | Imagens |
 |----------|---------|---------|
 | Desenvolvimento | `docker-compose.yml` | Buildadas localmente com `--reload` |
-| Produção | `docker-compose.prod.yml` | Buildadas localmente na Hostinger via código fonte |
+| Produção | `docker-compose.prod.yml` | Montadas pelo GitHub Actions e publicadas no GHCR; a VPS só baixa |
 
 ---
 
@@ -126,117 +126,96 @@ Os PDFs indexados pelo Agno já foram copiados para as tabelas novas, e as tabel
 
 ---
 
-## CI/CD — GitHub Actions
+## Deploy contínuo — GitHub Actions
 
-Fluxo automático em todo push para `main`:
+Todo push na `main` publica em produção (`.github/workflows/deploy.yml`):
 
 ```text
-Push para main
-    ↓
-GitHub Actions
-    ├── Linting (ruff, eslint)
-    ├── Segurança (bandit, audit)
-    └── Testes (pytest)
+merge na main
+  ├── CI do backend (ruff, bandit, pip-audit, pytest) ─┐
+  └── CI do frontend (lint, tipos, build, audit, E2E) ─┤ se algum falhar, para aqui
+                                                       ↓
+  imagens do backend e do frontend publicadas no GHCR, marcadas com o commit
+                                                       ↓
+  espera a aprovação no ambiente "producao" (um clique no GitHub)
+                                                       ↓
+  SSH na VPS: scripts/deploy.sh <commit> baixa as imagens e sobe os containers
+                                                       ↓
+  confere que /health responde com a versão nova e que o site abre
 ```
 
-Neste modelo simplificado, as imagens Docker não são enviadas para um Registry externo. Em vez disso, a própria VPS da Hostinger faz o pull do novo código e builda as imagens localmente. 
+- **Na VPS não há build:** ela só baixa as imagens prontas. O código vem nas imagens; da VPS só são usados o `docker-compose.prod.yml`, o `scripts/deploy.sh` e o `.env`.
+- **Voltar uma versão:** Actions → Deploy → Run workflow, com o commit completo (40 caracteres) de uma versão já publicada. Pula testes e build e sobe aquela versão.
+- **Em PRs** que mexem em Dockerfile, compose ou no próprio deploy, o workflow monta as imagens sem publicar, para pegar erro de build antes do merge.
+- **A versão no ar** aparece em `/health`: `{"status": "ok", "versao": "<commit>"}`.
+- **A chave SSH do GitHub só roda o deploy:** no `authorized_keys` da VPS ela tem `command="…/scripts/deploy.sh"`, então qualquer comando enviado vira só o argumento do script, e o script aceita apenas um commit de 40 caracteres.
 
-As variáveis do frontend (`NEXT_PUBLIC_*`) não precisam mais ser cadastradas como secrets no GitHub, elas são injetadas diretamente durante o build local na VPS usando o arquivo `.env`.
+### O que fica onde
+
+| Onde | O quê |
+|------|-------|
+| GitHub, ambiente `producao` (Settings → Environments) | Secrets `VPS_HOST` (IP da VPS) e `VPS_SSH_KEY` (chave privada do deploy); revisor obrigatório: você |
+| GitHub, variáveis do repositório (Settings → Secrets and variables → Actions → Variables) | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (públicos: vão para o navegador), `VPS_HOST_KEY` (chave pública do servidor SSH). Opcionais: `VPS_USER` (padrão `root`) e `VPS_SSH_PORT` (padrão 22) |
+| VPS, `.env` na raiz do clone | Chaves das APIs e `SUPABASE_DB_URL` (modelo em `.env.example`). Nunca sai da VPS |
+| GHCR (Packages do GitHub) | Imagens `multiagentes-backend` e `multiagentes-frontend`, públicas (não contêm segredos) |
 
 ---
 
 ## Produção (Hostinger VPS)
 
-### Pré-requisitos
+### Configuração inicial (uma vez)
+
+**1. Na VPS**, entre na pasta do clone, atualize-o e crie a chave que o GitHub vai usar. Para achar a pasta: `docker ps --format '{{.Names}}  {{.Label "com.docker.compose.project.working_dir"}}'`.
 
 ```bash
-# Docker e Docker Compose instalados
-docker --version
-docker compose version
-
-# Rede nginx-proxy (se usar Nginx Proxy Manager)
-docker network create nginx-proxy
+cd <pasta do clone>
+git status                       # confira que não há alteração local que você queira guardar
+git fetch origin && git reset --hard origin/main
+ssh-keygen -t ed25519 -N "" -C github-deploy -f ~/.ssh/github_deploy
+echo "command=\"$(pwd)/scripts/deploy.sh\",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty $(cat ~/.ssh/github_deploy.pub)" >> ~/.ssh/authorized_keys
+cat ~/.ssh/github_deploy          # chave privada: vai para o secret VPS_SSH_KEY
+cat /etc/ssh/ssh_host_ed25519_key.pub   # chave do servidor: vai para a variável VPS_HOST_KEY
 ```
 
-### Novo Servidor (Deploy Inicial)
+Depois de copiar a chave privada para o GitHub, apague-a da VPS: `rm ~/.ssh/github_deploy`.
+
+No `.env` da VPS, compare com o `.env.example`:
+- Podem sair: `NEXT_PUBLIC_API_URL`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `OS_SECURITY_KEY` e `SKIP_PDF_LOAD`.
+- `SUPABASE_DB_URL` precisa apontar para o Session pooler (`aws-1-...pooler.supabase.com:5432`), não para `db.<ref>.supabase.co`.
+- `CORS_ORIGINS` precisa incluir `https://multiagentes.migliorinlabs.cloud`.
+
+**2. No GitHub:**
+- Settings → Environments → New environment `producao`:
+  - Required reviewers: você.
+  - Deployment branches: `main`.
+  - Environment secrets: `VPS_HOST` e `VPS_SSH_KEY`.
+- Settings → Secrets and variables → Actions → Variables: `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` e `VPS_HOST_KEY`.
+
+**3. Primeiro deploy:** Actions → Deploy → Run workflow (sem versão). Quando ele parar esperando aprovação, as imagens já estarão no GHCR. Antes de aprovar, torne as duas públicas, para a VPS baixar sem login: no seu perfil do GitHub → Packages → `multiagentes-backend` → Package settings → Change visibility → Public. Repita para `multiagentes-frontend`. Depois aprove o deploy.
+
+**4. Confira:**
+- `https://api.migliorinlabs.cloud/health` mostra a versão.
+- `https://api.migliorinlabs.cloud/agents` dá 404, porque é a rota do Agno, que não existe mais.
+- O login em `https://multiagentes.migliorinlabs.cloud` funciona e uma conversa responde.
+
+### Novo servidor
+
+Docker com Compose, a rede `docker network create nginx-proxy`, `git clone https://github.com/alemigliorin/multiagentes.git` (em qualquer pasta), o `.env` a partir do `.env.example` e a configuração inicial acima.
+
+### Deploy à mão (sem o GitHub)
+
+Na VPS, com o commit completo de uma versão cujas imagens já estão no GHCR:
 
 ```bash
-git clone https://github.com/alemigliorin/multiagentes.git
-cd multiagentes
-
-# Criar .env com as variáveis de backend e frontend
-cp .env.example .env
-nano .env  # Preencher as chaves
-
-chmod +x scripts/deploy.sh
-./scripts/deploy.sh
-```
-
-### Atualizar após novo código (Push para main)
-
-Acesse a VPS na pasta do projeto e rode:
-
-```bash
-./scripts/deploy.sh
+cd <pasta do clone> && ./scripts/deploy.sh <commit>
 ```
 
 O script:
 1. Confere se o `.env` tem as variáveis obrigatórias preenchidas, sem mostrar os valores
-2. Deixa o código igual ao da `main` no GitHub (`git fetch` e `git reset --hard`, não `git pull`, porque o histórico já foi reescrito uma vez). Recusa se houver alteração local em arquivo versionado
-3. Builda as imagens na própria VPS e reinicia os containers, removendo os de serviços que não existem mais
+2. Deixa compose e script iguais aos da `main` (`git fetch` e `git reset --hard`, não `git pull`, porque o histórico já foi reescrito uma vez). Recusa se houver alteração local em arquivo versionado
+3. Baixa as imagens daquela versão e sobe os containers, esperando os healthchecks dos dois
 4. Apaga imagens sem uso e mostra os containers no ar
 
-### Migração da versão Agno (uma vez)
-
-O clone antigo da VPS ainda tem o `deploy.sh` velho, que usa `git pull` e falha com o histórico novo. Na primeira vez, atualize o código à mão e depois rode o script novo:
-
-```bash
-cd ~/multiagentes
-git status                  # confira que não há alteração local que você queira guardar
-git fetch origin
-git reset --hard origin/main
-./scripts/deploy.sh
-```
-
-No `.env` da VPS, compare com o `.env.example`:
-- Podem sair: `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `OS_SECURITY_KEY` e `SKIP_PDF_LOAD`. Se ficarem, são ignoradas.
-- `SUPABASE_DB_URL` precisa apontar para o Session pooler (`aws-1-...pooler.supabase.com:5432`), não para `db.<ref>.supabase.co`.
-- `CORS_ORIGINS` precisa incluir `https://multiagentes.migliorinlabs.cloud`.
-
-Depois, confira:
-- `https://api.migliorinlabs.cloud/health` responde `{"status":"ok"}`
-- `https://api.migliorinlabs.cloud/agents` dá 404 (rota do Agno, que não existe mais)
-- O login em `https://multiagentes.migliorinlabs.cloud` funciona e uma conversa responde
-
-### Recriar Ambiente do Zero (Hard Reset)
-
-Se o build continuar utilizando cache antigo e as alterações não refletirem em produção, force uma recriação limpa:
-
-1. Acesse a pasta do projeto:
-   ```bash
-   cd ~/multiagentes
-   ```
-2. Derrube todos os containers e apague as redes/volumes locais:
-   ```bash
-   docker compose -f docker-compose.prod.yml down -v
-   ```
-3. Garanta que seu código local é idêntico ao remoto (destrói modificações locais não commitadas):
-   ```bash
-   git fetch origin
-   git reset --hard origin/main
-   ```
-4. Recrie a rede externa (se necessário):
-   ```bash
-   docker network create nginx-proxy || true
-   ```
-5. Rebuilde as imagens forçando a não utilizar nenhum cache anterior (pode demorar):
-   ```bash
-   docker compose -f docker-compose.prod.yml build --no-cache
-   ```
-6. Suba a aplicação recriada:
-   ```bash
-   ./scripts/deploy.sh
-   ```
 ---
 
 ## Verificação Pré-push
@@ -308,7 +287,7 @@ docker exec -it multiagentes-backend-1 env | grep OPENAI
 
 ```bash
 curl https://api.migliorinlabs.cloud/health
-# Deve retornar: {"status": "ok"}
+# Deve retornar: {"status": "ok", "versao": "<commit no ar>"}
 ```
 
 ### Frontend mostra "Sessão expirada" ou "Não foi possível falar com o servidor"
@@ -323,7 +302,8 @@ curl https://api.migliorinlabs.cloud/health
 | Arquivo | Uso |
 |---------|-----|
 | `docker-compose.yml` | Desenvolvimento local (build local, reload) |
-| `docker-compose.prod.yml` | Produção (Build source via Docker, restart: unless-stopped) |
+| `docker-compose.prod.yml` | Produção: imagens do GHCR na versão `VERSAO`, com healthchecks |
 | `frontend/Dockerfile` | Multi-stage build do Next.js |
 | `backend/Dockerfile` | Build do FastAPI com uv |
-| `.github/workflows/` | Pipelines de CI/CD |
+| `.github/workflows/` | CI (backend e frontend) e deploy contínuo (`deploy.yml`) |
+| `scripts/deploy.sh` | Roda na VPS: baixa e sobe uma versão |

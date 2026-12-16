@@ -1,8 +1,8 @@
+# Produção: as imagens são montadas pelo GitHub Actions (.github/workflows/deploy.yml) e publicadas no GHCR.
+# A VPS só baixa e sobe. VERSAO é o commit da imagem; o scripts/deploy.sh define o valor.
 services:
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    image: ghcr.io/alemigliorin/multiagentes-backend:${VERSAO:?defina VERSAO}
     restart: unless-stopped
     expose:
       - "8000"
@@ -13,29 +13,28 @@ services:
       - SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL}
       - SUPABASE_KEY=${NEXT_PUBLIC_SUPABASE_ANON_KEY}
       - SUPABASE_DB_URL=${SUPABASE_DB_URL}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 3
+      start_period: 40s
     networks:
       - nginx-proxy
 
   frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-      args:
-        - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
-        - NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL}
-        - NEXT_PUBLIC_SUPABASE_ANON_KEY=${NEXT_PUBLIC_SUPABASE_ANON_KEY}
+    # As variáveis NEXT_PUBLIC_* já vão dentro da imagem (definidas no build do GitHub Actions)
+    image: ghcr.io/alemigliorin/multiagentes-frontend:${VERSAO:?defina VERSAO}
     restart: unless-stopped
     depends_on:
-      - backend
-    env_file:
-      - .env
-    environment:
-      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
-      - NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL}
-      - NEXT_PUBLIC_SUPABASE_ANON_KEY=${NEXT_PUBLIC_SUPABASE_ANON_KEY}
-      - SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL}
-      - SUPABASE_KEY=${NEXT_PUBLIC_SUPABASE_ANON_KEY}
-      - SUPABASE_ANON_KEY=${NEXT_PUBLIC_SUPABASE_ANON_KEY}
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 6s
+      retries: 3
+      start_period: 20s
     expose:
       - "3000"
     networks:

@@ -1,0 +1,147 @@
+# Deploy em produção. A cada push na main:
+#   1. roda os CIs do backend e do frontend;
+#   2. monta as duas imagens e publica no GHCR, marcadas com o commit;
+#   3. espera a aprovação no ambiente "producao" (configurado no GitHub);
+#   4. pede à VPS, por SSH, para baixar e subir essa versão;
+#   5. confere que a API no ar responde com a versão nova.
+# Para voltar a uma versão anterior: Actions > Deploy > Run workflow, informando o commit.
+name: Deploy
+
+on:
+  push:
+    branches: [ "main" ]
+  # Em PRs que mexem em Docker ou no deploy: só monta as imagens (sem publicar), para pegar erro antes do merge
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - 'backend/Dockerfile'
+      - 'frontend/Dockerfile'
+      - 'docker-compose.prod.yml'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: "Voltar a uma versão já publicada: commit completo (40 caracteres). Vazio: testa, monta e publica a main."
+        required: false
+        default: ""
+
+# Um deploy por vez; um novo push espera o anterior terminar
+concurrency:
+  group: deploy-${{ github.event_name == 'pull_request' && github.ref || 'producao' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ci-backend:
+    if: ${{ github.event_name != 'pull_request' && !inputs.versao }}
+    uses: ./.github/workflows/ci-backend.yml
+
+  ci-frontend:
+    if: ${{ github.event_name != 'pull_request' && !inputs.versao }}
+    uses: ./.github/workflows/ci-frontend.yml
+
+  imagens:
+    name: Montar e publicar imagens
+    needs: [ci-backend, ci-frontend]
+    # Na main, só depois dos dois CIs verdes; em PRs, os CIs rodam pelos próprios workflows
+    if: ${{ !cancelled() && !inputs.versao && !contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Conferir variáveis do frontend
+        env:
+          API: ${{ vars.NEXT_PUBLIC_API_URL }}
+          SUPA: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          CHAVE: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          for v in API SUPA CHAVE; do
+            [ -n "${!v}" ] || { echo "Falta uma variável NEXT_PUBLIC_* em Settings > Secrets and variables > Actions > Variables"; exit 1; }
+          done
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Backend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ghcr.io/${{ github.repository_owner }}/multiagentes-backend:${{ github.sha }}
+          build-args: VERSAO=${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: Frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ghcr.io/${{ github.repository_owner }}/multiagentes-frontend:${{ github.sha }}
+          build-args: |
+            VERSAO=${{ github.sha }}
+            NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}
+            NEXT_PUBLIC_SUPABASE_URL=${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+  publicar:
+    name: Publicar na VPS
+    needs: imagens
+    # Roda depois das imagens novas ou, numa volta de versão, sem elas
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (needs.imagens.result == 'success' || (inputs.versao && needs.imagens.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    environment:
+      name: producao
+      url: https://multiagentes.migliorinlabs.cloud
+    env:
+      VERSAO: ${{ inputs.versao || github.sha }}
+    steps:
+      - name: Conferir a versão
+        run: |
+          [[ "$VERSAO" =~ ^[0-9a-f]{40}$ ]] || { echo "Versão inválida: use o commit completo, com 40 caracteres."; exit 1; }
+
+      - name: Pedir à VPS para subir a versão
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+          CHAVE: ${{ secrets.VPS_SSH_KEY }}
+          CHAVE_DO_SERVIDOR: ${{ vars.VPS_HOST_KEY }}
+          USUARIO: ${{ vars.VPS_USER || 'root' }}
+          PORTA: ${{ vars.VPS_SSH_PORT || '22' }}
+        run: |
+          [ -n "$HOST" ] && [ -n "$CHAVE" ] && [ -n "$CHAVE_DO_SERVIDOR" ] || { echo "Faltam VPS_HOST, VPS_SSH_KEY (secrets do ambiente producao) ou VPS_HOST_KEY (variável)."; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$CHAVE" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          # Só aceita o servidor cuja chave foi copiada da própria VPS (sem confiar na primeira conexão)
+          if [ "$PORTA" = 22 ]; then alvo="$HOST"; else alvo="[$HOST]:$PORTA"; fi
+          printf '%s %s\n' "$alvo" "$CHAVE_DO_SERVIDOR" > ~/.ssh/known_hosts
+          # A chave só consegue rodar o scripts/deploy.sh (forced command no authorized_keys); o argumento é a versão
+          ssh -i ~/.ssh/deploy -p "$PORTA" -o StrictHostKeyChecking=yes -o BatchMode=yes "$USUARIO@$HOST" "$VERSAO"
+
+      - name: Conferir a versão no ar
+        env:
+          API: ${{ vars.NEXT_PUBLIC_API_URL }}
+        run: |
+          for i in $(seq 1 18); do
+            no_ar=$(curl -fsS -m 10 "$API/health" | python3 -c "import json,sys; print(json.load(sys.stdin).get('versao',''))" || true)
+            [ "$no_ar" = "$VERSAO" ] && { echo "API no ar com a versão $VERSAO."; break; }
+            sleep 10
+          done
+          [ "$no_ar" = "$VERSAO" ] || { echo "A API não respondeu com a versão nova (respondeu: '${no_ar}')."; exit 1; }
+          codigo=$(curl -s -o /dev/null -w '%{http_code}' -m 10 https://multiagentes.migliorinlabs.cloud/login)
+          [ "$codigo" = 200 ] || { echo "O site respondeu $codigo em /login."; exit 1; }
+          echo "Site no ar."

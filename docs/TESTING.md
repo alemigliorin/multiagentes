@@ -86,7 +86,7 @@ No Windows, `quality.bat` roda todos de uma vez.
 
 ## CI/CD
 
-O GitHub Actions (`.github/workflows/`) roda em todo push e PR para `main`:
+O GitHub Actions (`.github/workflows/`) roda os CIs em todo PR para `main` (quando o PR mexe na parte correspondente) e, na `main`, dentro do deploy (`deploy.yml`): nada é publicado se algum CI falhar.
 
 1. Backend: `ruff format --check`, `ruff check`, `bandit`, `pip-audit` e `pytest` com cobertura mínima de 75%
 2. Frontend: `pnpm run validate` (ESLint, Prettier, tipos), `pnpm run build`, `pnpm audit` e Playwright

@@ -5,6 +5,7 @@ Local: `uv run main.py` (porta 8000). No Docker: `uvicorn main:app --host 0.0.0.
 
 import json
 import logging
+import os
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
@@ -143,7 +144,8 @@ def criar_app(
 
     @app.get("/health")
     async def saude():
-        return {"status": "ok"}
+        # VERSAO vem da imagem Docker (commit que a gerou); o deploy confere que a versão nova está no ar
+        return {"status": "ok", "versao": os.environ.get("VERSAO", "local")}
 
     @app.get("/v2/modelos")
     async def modelos(usuario: Usuario = Depends(usuario_atual)):
