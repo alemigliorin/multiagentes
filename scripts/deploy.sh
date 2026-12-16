@@ -1,40 +1,44 @@
 #!/bin/bash
+# Deploy na VPS: atualiza o código para a main do GitHub, builda as imagens e reinicia os containers.
+set -euo pipefail
 
-# Configuration
 COMPOSE_FILE="docker-compose.prod.yml"
+cd "$(dirname "$0")/.."
 
-echo "🚀 Iniciando deploy do Multiagentes..."
+echo "Iniciando deploy do Multiagentes..."
 
-# 0. Verificação de Variáveis de Ambiente
+# 1. Variáveis obrigatórias no .env (confere só se estão preenchidas; não mostra valores)
 if [ ! -f .env ]; then
-    echo "❌ Erro: Arquivo .env não encontrado na raiz do projeto!"
-    echo "Crie um arquivo .env baseado no .env.example ou nas instruções do README.md"
+    echo "Erro: falta o arquivo .env na raiz do projeto. Crie a partir do .env.example."
     exit 1
 fi
-
-# Carregar variáveis para o script (apenas para validação)
-export $(grep -v '^#' .env | xargs)
-
-REQUIRED_VARS=("NEXT_PUBLIC_API_URL" "CORS_ORIGINS")
-for var in "${REQUIRED_VARS[@]}"; do
-    if [ -z "${!var}" ]; then
-        echo "❌ Erro: Variável de ambiente $var não está definida no .env"
-        exit 1
-    fi
+OBRIGATORIAS=(OPENAI_API_KEY SUPABASE_DB_URL NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY NEXT_PUBLIC_API_URL CORS_ORIGINS)
+faltando=()
+for var in "${OBRIGATORIAS[@]}"; do
+    grep -Eq "^${var}=.+" .env || faltando+=("$var")
 done
+if [ ${#faltando[@]} -gt 0 ]; then
+    echo "Erro: preencha no .env: ${faltando[*]}"
+    exit 1
+fi
+echo "Variáveis obrigatórias presentes."
 
-echo "✅ Verificação de ambiente concluída."
+# 2. Código igual ao da main no GitHub.
+#    reset --hard (e não pull) porque o histórico do repositório já foi reescrito uma vez;
+#    para não perder nada, recusa se houver alteração local em arquivo versionado.
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    echo "Erro: há alterações locais em arquivos versionados (git status). Resolva antes do deploy."
+    exit 1
+fi
+git fetch origin main
+git reset --hard origin/main
+echo "Código em $(git log --oneline -1)."
 
-# 1. Puxar as últimas alterações do repositório
-echo "📥 Puxando código mais recente..."
-git pull origin main
+# 3. Build local das imagens e reinício (remove containers de serviços que não existem mais)
+docker compose -f "$COMPOSE_FILE" up -d --build --remove-orphans
 
-# 2. Reiniciar os serviços (buildando localmente para injetar variáveis)
-echo "🔄 Buildando e reiniciando containers..."
-docker compose -f $COMPOSE_FILE up -d --build --remove-orphans
-
-# 5. Limpando imagens antigas (opcional)
-echo "🧹 Limpando imagens não utilizadas..."
+# 4. Limpa imagens sem uso
 docker image prune -f
 
-echo "✅ Deploy finalizado com sucesso!"
+docker compose -f "$COMPOSE_FILE" ps
+echo "Deploy finalizado."

@@ -180,7 +180,33 @@ Acesse a VPS na pasta do projeto e rode:
 ./scripts/deploy.sh
 ```
 
-O script automaticamente fará o `git pull` com o código mais recente, realizará o build local das imagens de produção (`docker compose ... --build`) e reiniciará os containers necessários.
+O script:
+1. Confere se o `.env` tem as variáveis obrigatórias preenchidas, sem mostrar os valores
+2. Deixa o código igual ao da `main` no GitHub (`git fetch` e `git reset --hard`, não `git pull`, porque o histórico já foi reescrito uma vez). Recusa se houver alteração local em arquivo versionado
+3. Builda as imagens na própria VPS e reinicia os containers, removendo os de serviços que não existem mais
+4. Apaga imagens sem uso e mostra os containers no ar
+
+### Migração da versão Agno (uma vez)
+
+O clone antigo da VPS ainda tem o `deploy.sh` velho, que usa `git pull` e falha com o histórico novo. Na primeira vez, atualize o código à mão e depois rode o script novo:
+
+```bash
+cd ~/multiagentes
+git status                  # confira que não há alteração local que você queira guardar
+git fetch origin
+git reset --hard origin/main
+./scripts/deploy.sh
+```
+
+No `.env` da VPS, compare com o `.env.example`:
+- Podem sair: `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `OS_SECURITY_KEY` e `SKIP_PDF_LOAD`. Se ficarem, são ignoradas.
+- `SUPABASE_DB_URL` precisa apontar para o Session pooler (`aws-1-...pooler.supabase.com:5432`), não para `db.<ref>.supabase.co`.
+- `CORS_ORIGINS` precisa incluir `https://multiagentes.migliorinlabs.cloud`.
+
+Depois, confira:
+- `https://api.migliorinlabs.cloud/health` responde `{"status":"ok"}`
+- `https://api.migliorinlabs.cloud/agents` dá 404 (rota do Agno, que não existe mais)
+- O login em `https://multiagentes.migliorinlabs.cloud` funciona e uma conversa responde
 
 ### Recriar Ambiente do Zero (Hard Reset)
 
