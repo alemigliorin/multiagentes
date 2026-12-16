@@ -1,52 +1,253 @@
+"""API do Multiagentes (LangGraph). Exige o token de login do Supabase em todas as rotas, menos /health.
+
+Local: `uv run main.py` (porta 8000). No Docker: `uvicorn main:app --host 0.0.0.0 --port 8000`.
+"""
+
+import json
 import logging
+from contextlib import asynccontextmanager
+from uuid import uuid4
 
-from agno.os import AgentOS
+import uvicorn
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from langchain_core.messages import AIMessage, HumanMessage
+from pydantic import BaseModel, Field
+from sse_starlette import EventSourceResponse
 
-# Agentes
-from agents.orchestrator import orquestrador
-
-# Configuração e Utilitários
+from api_v2.autenticacao import Usuario, VerificadorToken, usuario_atual
+from api_v2.limites import LimitadorUso, LimiteExcedido
 from config.cors import parse_allowed_origins
-from middleware.auth_logging import setup_middlewares
-from middleware.proxy_headers import DisableProxyBufferingMiddleware
-from routers.config import router as config_router
+from config.settings import settings
+from dados.transcricoes import normalizar_criador
+from grafo.documentos import PdfInvalido, criar_embeddings, dividir_em_trechos, ler_pdf
+from grafo.equipe import Servicos
+from grafo.memoria import abrir_banco
+from grafo.midia.armazem import ArmazemSupabase
+from grafo.midia.gerador import GeradorGoogle
+from grafo.midia.transcritor import EXTENSOES, LIMITE_ARQUIVO, TranscritorOpenAI
+from grafo.modelos import MODELOS, ModeloInvalido, validar_modelo
+from grafo.orquestrador import Contexto, criar_orquestrador
 
-# Roteamento e Middleware
-from routers.health import router as health_router
-from routers.media_router import router as media_router
-from routers.uploads import router as upload_router
+load_dotenv()  # expõe ao LangChain variáveis do .env, como LANGSMITH_TRACING
 
-# 🛡️ Configuração de Segurança e CORS
-allowed_origins = parse_allowed_origins()
-logging.info(f"🛡️ CORS: Origins permitidas configuradas: {allowed_origins}")
+log = logging.getLogger(__name__)
 
-# 🚀 Inicialização do AgentOS com o Orquestrador
-agent_os = AgentOS(agents=[orquestrador], cors_allowed_origins=allowed_origins)
-app = agent_os.get_app()
+ID_CONVERSA = r"^[A-Za-z0-9_-]{1,100}$"
+LIMITE_PDF = 20 * 1024 * 1024
+LIMITE_TEXTO_EXTRAIDO = 90_000
 
-# 🧩 Registro de Middlewares e Rotas
-app.add_middleware(DisableProxyBufferingMiddleware)
 
-# Configuração EXPLICITA de CORS para garantir que Preflight funcione (OPTIONS)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allowed_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+class PedidoChat(BaseModel):
+    mensagem: str = Field(min_length=1, max_length=100_000)  # comporta o texto de um PDF anexado
+    conversa_id: str | None = Field(default=None, pattern=ID_CONVERSA)
+    modelo: str | None = None
 
-setup_middlewares(app)
 
-app.include_router(health_router)
-app.include_router(upload_router)
-app.include_router(config_router)
+def thread_de(usuario: Usuario, conversa_id: str) -> dict:
+    """A memória de cada conversa é guardada sob o id do usuário: ninguém alcança a conversa de outro."""
+    return {"configurable": {"thread_id": f"{usuario.id}:{conversa_id}"}, "metadata": {"usuario_id": usuario.id}}
 
-app.include_router(media_router)
 
-# No framework Agno, o app já está pronto para o Uvicorn através do agent_os.get_app()
+def _evento(nome: str, **dados) -> dict:
+    return {"event": nome, "data": json.dumps(dados, ensure_ascii=False, default=str)}
+
+
+async def _eventos_chat(grafo, limitador: LimitadorUso, usuario: Usuario, pedido: PedidoChat, conversa_id: str, modelo: str):
+    try:
+        yield _evento("inicio", conversa_id=conversa_id, modelo=modelo)
+        async for namespace, modo, dado in grafo.astream(
+            {"messages": [HumanMessage(pedido.mensagem)]},
+            thread_de(usuario, conversa_id),
+            context=Contexto(usuario_id=usuario.id, modelo=modelo, token=usuario.token),
+            stream_mode=["messages", "custom"],
+            subgraphs=True,
+        ):
+            if modo == "custom":
+                yield _evento(dado.pop("tipo"), **dado)
+                continue
+            mensagem, meta = dado
+            if namespace == () and meta.get("langgraph_node") == "model" and isinstance(mensagem, AIMessage) and mensagem.text:
+                yield _evento("texto", conteudo=mensagem.text)
+        yield _evento("fim", conversa_id=conversa_id)
+    except Exception:
+        log.exception("Erro na conversa %s", conversa_id)
+        yield _evento("erro", mensagem="Ocorreu um erro ao processar a mensagem.")
+    finally:
+        limitador.finalizar(usuario.id)
+
+
+async def _ler_upload(arquivo: UploadFile, limite: int) -> bytes:
+    conteudo = await arquivo.read(limite + 1)
+    if len(conteudo) > limite:
+        raise HTTPException(status_code=413, detail=f"Arquivo maior que {limite // (1024 * 1024)} MB.")
+    return conteudo
+
+
+def _paginas_do_pdf(conteudo: bytes) -> list[str]:
+    try:
+        paginas = ler_pdf(conteudo)
+    except PdfInvalido as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    if not any(paginas):
+        raise HTTPException(status_code=422, detail="O PDF não tem texto extraível (pode ser digitalizado como imagem).")
+    return paginas
+
+
+def criar_app(
+    grafo=None,
+    conversas=None,
+    verificador: VerificadorToken | None = None,
+    limitador: LimitadorUso | None = None,
+    documentos=None,
+    embeddings=None,
+    midias=None,
+    armazem=None,
+    transcricoes=None,
+    transcritor=None,
+) -> FastAPI:
+    @asynccontextmanager
+    async def ciclo_de_vida(app: FastAPI):
+        app.state.verificador = verificador or VerificadorToken(settings.SUPABASE_URL)
+        app.state.limitador = limitador or LimitadorUso()
+        estado = app.state
+        estado.embeddings = embeddings or criar_embeddings()
+        estado.transcritor = transcritor or TranscritorOpenAI()
+        estado.armazem = armazem or ArmazemSupabase(settings.SUPABASE_URL, settings.SUPABASE_KEY)
+        if grafo is not None:
+            estado.grafo, estado.conversas, estado.documentos, estado.midias, estado.transcricoes = grafo, conversas, documentos, midias, transcricoes
+            yield
+            return
+        async with abrir_banco(settings.SUPABASE_DB_URL) as banco:
+            servicos = Servicos(
+                transcricoes=banco.transcricoes,
+                documentos=banco.documentos,
+                embeddings=estado.embeddings,
+                midias=banco.midias,
+                armazem=estado.armazem,
+                gerador=GeradorGoogle(settings.GOOGLE_API_KEY) if settings.GOOGLE_API_KEY else None,
+            )
+            estado.grafo = criar_orquestrador(checkpointer=banco.memoria, servicos=servicos)
+            estado.conversas, estado.documentos, estado.midias, estado.transcricoes = banco.conversas, banco.documentos, banco.midias, banco.transcricoes
+            yield
+
+    app = FastAPI(title="Multiagentes (LangGraph)", lifespan=ciclo_de_vida)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=parse_allowed_origins(settings.CORS_ORIGINS),
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+    @app.get("/health")
+    async def saude():
+        return {"status": "ok"}
+
+    @app.get("/v2/modelos")
+    async def modelos(usuario: Usuario = Depends(usuario_atual)):
+        return {"padrao": settings.ORCHESTRATOR_MODEL_ID, "modelos": list(MODELOS)}
+
+    @app.post("/v2/chat")
+    async def chat(pedido: PedidoChat, request: Request, usuario: Usuario = Depends(usuario_atual)):
+        modelo = pedido.modelo or settings.ORCHESTRATOR_MODEL_ID
+        try:
+            validar_modelo(modelo)
+        except ModeloInvalido as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        limitador: LimitadorUso = request.app.state.limitador
+        try:
+            limitador.iniciar(usuario.id)
+        except LimiteExcedido as e:
+            raise HTTPException(status_code=429, detail=str(e)) from e
+        conversa_id = pedido.conversa_id or str(uuid4())
+        try:
+            await request.app.state.conversas.registrar(usuario.id, conversa_id, pedido.mensagem)
+        except Exception:
+            limitador.finalizar(usuario.id)
+            raise
+        return EventSourceResponse(_eventos_chat(request.app.state.grafo, limitador, usuario, pedido, conversa_id, modelo))
+
+    @app.get("/v2/conversas")
+    async def listar_conversas(request: Request, usuario: Usuario = Depends(usuario_atual)):
+        return {"conversas": await request.app.state.conversas.listar(usuario.id)}
+
+    @app.get("/v2/conversas/{conversa_id}")
+    async def conversa(conversa_id: str, request: Request, usuario: Usuario = Depends(usuario_atual)):
+        if not await request.app.state.conversas.existe(usuario.id, conversa_id):
+            raise HTTPException(status_code=404, detail="Conversa não encontrada")
+        estado = await request.app.state.grafo.aget_state(thread_de(usuario, conversa_id))
+        mensagens = estado.values.get("messages", []) if estado.values else []
+        historico = [{"papel": "usuario" if m.type == "human" else "assistente", "conteudo": m.text} for m in mensagens if m.type in ("human", "ai") and m.text]
+        return {"conversa_id": conversa_id, "mensagens": historico}
+
+    @app.delete("/v2/conversas/{conversa_id}", status_code=204)
+    async def apagar_conversa(conversa_id: str, request: Request, usuario: Usuario = Depends(usuario_atual)):
+        if not await request.app.state.conversas.apagar(usuario.id, conversa_id):
+            raise HTTPException(status_code=404, detail="Conversa não encontrada")
+        await request.app.state.grafo.checkpointer.adelete_thread(f"{usuario.id}:{conversa_id}")
+        return Response(status_code=204)
+
+    @app.get("/v2/documentos")
+    async def listar_documentos(request: Request, usuario: Usuario = Depends(usuario_atual)):
+        return {"documentos": await request.app.state.documentos.listar(usuario.id)}
+
+    @app.post("/v2/documentos", status_code=201)
+    async def indexar_documento(request: Request, arquivo: UploadFile = File(...), usuario: Usuario = Depends(usuario_atual)):
+        """Indexa um PDF na base do usuário, para o Agente de PDF consultar."""
+        paginas = _paginas_do_pdf(await _ler_upload(arquivo, LIMITE_PDF))
+        trechos = dividir_em_trechos(paginas)
+        vetores = await request.app.state.embeddings.aembed_documents([texto for _, texto in trechos])
+        nome = (arquivo.filename or "documento.pdf")[:200]
+        documento_id = await request.app.state.documentos.adicionar(usuario.id, nome, len(paginas), [(p, t, v) for (p, t), v in zip(trechos, vetores, strict=True)])
+        return {"documento_id": documento_id, "nome": nome, "paginas": len(paginas), "trechos": len(trechos)}
+
+    @app.post("/v2/documentos/extrair")
+    async def extrair_texto(arquivo: UploadFile = File(...), usuario: Usuario = Depends(usuario_atual)):
+        """Só extrai o texto do PDF (para anexar a uma mensagem), sem indexar."""
+        texto = "\n\n".join(_paginas_do_pdf(await _ler_upload(arquivo, LIMITE_PDF)))
+        truncado = len(texto) > LIMITE_TEXTO_EXTRAIDO
+        return {"nome": arquivo.filename, "texto": texto[:LIMITE_TEXTO_EXTRAIDO], "truncado": truncado}
+
+    @app.delete("/v2/documentos/{documento_id}", status_code=204)
+    async def apagar_documento(documento_id: str, request: Request, usuario: Usuario = Depends(usuario_atual)):
+        if not await request.app.state.documentos.apagar(usuario.id, documento_id):
+            raise HTTPException(status_code=404, detail="Documento não encontrado")
+        return Response(status_code=204)
+
+    @app.get("/v2/midia")
+    async def listar_midia(request: Request, usuario: Usuario = Depends(usuario_atual)):
+        """Imagens e vídeos do usuário, com links assinados válidos por 7 dias."""
+        itens = await request.app.state.midias.listar(usuario.id)
+        links = await request.app.state.armazem.links(usuario.token, [m["caminho"] for m in itens if m["caminho"]])
+        return {"midias": [{k: v for k, v in {**m, "url": links.get(m["caminho"])}.items() if k not in ("caminho", "operacao")} for m in itens]}
+
+    @app.get("/v2/transcricoes")
+    async def listar_criadores(request: Request, usuario: Usuario = Depends(usuario_atual)):
+        return {"criadores": await request.app.state.transcricoes.criadores(usuario.id)}
+
+    @app.post("/v2/transcricoes", status_code=201)
+    async def transcrever_video(request: Request, criador: str = Form(..., min_length=1, max_length=100), arquivo: UploadFile = File(...), usuario: Usuario = Depends(usuario_atual)):
+        """Transcreve um vídeo de criador e guarda só o texto na base de roteiros do Copywriter. O vídeo é descartado."""
+        nome = arquivo.filename or "video.mp4"
+        if not nome.lower().endswith(EXTENSOES):
+            raise HTTPException(status_code=400, detail=f"Formato não aceito. Use: {', '.join(EXTENSOES)}.")
+        conteudo = await _ler_upload(arquivo, LIMITE_ARQUIVO)
+        try:
+            texto = await request.app.state.transcritor.transcrever(nome, conteudo)
+        except Exception as e:
+            log.exception("Falha na transcrição")
+            raise HTTPException(status_code=502, detail="Não foi possível transcrever o arquivo.") from e
+        if not texto:
+            raise HTTPException(status_code=422, detail="Nenhuma fala encontrada no arquivo.")
+        await request.app.state.transcricoes.adicionar(usuario.id, criador, nome, texto)
+        return {"criador": normalizar_criador(criador), "video": nome, "caracteres": len(texto)}
+
+    return app
+
+
+app = criar_app()
+
 if __name__ == "__main__":
-    import uvicorn
-
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=False)
+    logging.basicConfig(level=logging.INFO)
+    uvicorn.run(app, host="127.0.0.1", port=8000)

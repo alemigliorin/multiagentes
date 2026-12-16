@@ -16,7 +16,7 @@ Leia `AGENTS.md` antes de qualquer tarefa. Ele contém as regras universais do p
 
 - Antes de criar um teste, leia o arquivo que será testado
 - Mocks devem refletir o comportamento real — não invente retornos arbitrários
-- Scripts de diagnóstico (`test_*.py` na raiz de `backend/`) requerem `.env` com chaves reais
+- Testes nunca chamam serviços reais: use os falsos e repositórios em memória de `tests/` (veja `docs/TESTING.md`)
 
 ## Ferramentas Preferidas
 

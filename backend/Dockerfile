@@ -16,9 +16,6 @@ RUN uv sync --frozen --no-install-project --no-dev
 
 FROM python:3.12-slim AS runtime
 
-# Instala ffmpeg no Ubuntu (necessário para transcripter.py)
-RUN apt-get update && apt-get install -y ffmpeg && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /app
 
 # Copia as dependências do builder

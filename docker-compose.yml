@@ -9,9 +9,6 @@ services:
       - "8000"
     env_file:
       - ./backend/.env
-    volumes:
-      - ./backend/tmp:/app/tmp
-      - ./backend/videos:/app/videos
     networks:
       - nginx-proxy
 

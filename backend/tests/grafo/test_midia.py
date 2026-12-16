@@ -11,7 +11,7 @@ from grafo.ferramentas.midia import SEM_CHAVE, SEM_LOGIN, ferramentas_midia
 from grafo.midia.armazem import ArmazemEmMemoria
 from grafo.midia.gerador import EstadoVideo
 from grafo.midia.transcritor import LIMITE_ARQUIVO as LIMITE_TRANSCRICAO
-from servidor_v2 import criar_app
+from main import criar_app
 from tests.api_v2.tokens import USUARIO_A, USUARIO_B, ChaveTeste, verificador_de_teste
 from tests.grafo.conftest import ModeloFalso
 

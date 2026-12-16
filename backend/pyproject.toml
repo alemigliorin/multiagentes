@@ -1,42 +1,32 @@
 [project]
-name = "copywriter"
-version = "0.1.0"
-description = "Add your description here"
+name = "multiagentes"
+version = "0.2.0"
+description = "Equipe de agentes de IA (LangGraph) com API FastAPI"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "agno>=2.5.5",
-    # anthropic e openai travados: as versões 2.x/3.x quebram o Agno 2.5 (remover na Fase 3)
-    "anthropic>=0.84.0,<1",
-    "chromadb>=0.5.23",
+    "anthropic>=0.84.0",
+    "ddgs>=9",
     "fastapi>=0.133.1",
-    "ffmpeg-python>=0.2.0",
     "google-genai>=1.65.0",
-    "google-generativeai>=0.8.6",
-    "groq>=1.0.0",
-    "openai>=2.24.0,<3",
-    "pgvector>=0.4.2",
-    "psycopg2-binary>=2.9.11",
+    "httpx>=0.28.0",
+    "langchain>=1.7",
+    "langchain-anthropic>=1.9",
+    "langchain-openai>=1.8",
+    "langgraph>=1.3",
+    "langgraph-checkpoint-postgres>=3.3",
+    "openai>=2.24.0",
+    "psycopg[binary,pool]>=3.3",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.7.1",
+    "pyjwt[crypto]>=2.12",
     "pypdf>=6.8.0",
     "python-dotenv>=1.2.1",
     "python-multipart>=0.0.22",
-    "sqlalchemy>=2.0.47",
-    "supabase>=2.10.0",
+    "sse-starlette>=4.0",
+    "supabase>=2.10.0",  # login do scripts/conversar.py
     "tavily-python>=0.7.21",
     "uvicorn>=0.41.0",
-    "pydantic-settings>=2.7.1",
-    "yfinance>=1.2.0",
-    "pydantic>=2.10.0,<2.11.0",
-    "duckduckgo-search>=8.1.1",
-    "langgraph>=1.3",
-    "langchain>=1.7",
-    "langchain-openai>=1.8",
-    "langchain-anthropic>=1.9",
-    "langgraph-checkpoint-postgres>=3.3",
-    "psycopg[binary,pool]>=3.3",
-    "sse-starlette>=4.0",
-    "ddgs>=9",
-    "pyjwt[crypto]>=2.12",
 ]
 
 [project.optional-dependencies]
@@ -60,7 +50,6 @@ asyncio_mode = "auto"
 
 [tool.coverage.run]
 omit = [
-    "main.py",
     "scripts/*",
     "tests/*"
 ]
@@ -76,7 +65,3 @@ ignore = ["S603", "S607", "S404", "B008", "E402", "S104"]
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101"]
 
-[dependency-groups]
-dev = [
-    "pytest-vcr>=1.0.2",
-]

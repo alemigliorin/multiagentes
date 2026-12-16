@@ -18,11 +18,12 @@ Use esta tabela para saber qual documento atualizar para cada tipo de mudança:
 
 | Você alterou... | Atualize... |
 |----------------|-------------|
-| `agents/` — novos agentes, ferramentas, modelos, delegações | `docs/ARCHITECTURE.md` (seção Agentes) e `docs/FUNCTIONALITIES.md` (seção Agentes) |
-| `routers/` — novos endpoints ou mudança de contrato | `docs/FUNCTIONALITIES.md` (seção Endpoints) |
+| `grafo/` — agentes, ferramentas, modelos, delegações | `docs/ARCHITECTURE.md` (Visão Macro e Orquestrador) e `docs/FUNCTIONALITIES.md` (Agentes) |
+| `main.py` — novas rotas ou mudança de contrato | `docs/FUNCTIONALITIES.md` (API) |
 | `config/settings.py` — novas variáveis ou defaults | `docs/DEPLOY.md` (seção Variáveis de Ambiente) |
-| `middleware/` — comportamento de auth, CORS, headers | `docs/ARCHITECTURE.md` (seção Middlewares) e `docs/FUNCTIONALITIES.md` (seção Autenticação) |
-| `knowledge/` — RAG, busca, indexação | `docs/FUNCTIONALITIES.md` (seções RAG e Busca Web) |
+| `api_v2/` — autenticação, limites, conversas | `docs/ARCHITECTURE.md` (Autenticação) e `docs/FUNCTIONALITIES.md` (API) |
+| `dados/` — tabelas, buckets, políticas | `docs/ARCHITECTURE.md` (Memória e dados, Mídia) |
+| `frontend/src/api`, `hooks`, `store.ts` | `docs/ARCHITECTURE.md` (Frontend) e `docs/FUNCTIONALITIES.md` (Frontend) |
 | `docker-compose*.yml` — novos serviços ou portas | `docs/DEPLOY.md` e `README.md` (tabela de portas) |
 | `.github/workflows/` — mudanças no CI/CD | `docs/DEPLOY.md` (seção CI/CD) e `docs/TESTING.md` (seção CI/CD) |
 | `tests/` — novos testes ou mudança de estratégia | `docs/TESTING.md` (tabela de cobertura) |

@@ -6,7 +6,7 @@ from langchain_core.messages import AIMessage
 
 from api_v2.conversas import ConversasEmMemoria
 from api_v2.limites import LimitadorUso
-from servidor_v2 import criar_app
+from main import criar_app
 from tests.api_v2.tokens import USUARIO_B, ChaveTeste, verificador_de_teste
 from tests.grafo.conftest import chamada_pesquisador
 

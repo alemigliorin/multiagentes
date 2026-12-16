@@ -16,13 +16,11 @@ Crie `backend/.env` a partir de `backend/.env.example` (ou um `.env` na raiz: `s
 ### Backend
 
 ```env
-# Provedores de LLM (ao menos OPENAI_API_KEY é obrigatória)
+# OpenAI é obrigatória (modelos padrão, embeddings e transcrição)
 OPENAI_API_KEY=sk-...
-ANTHROPIC_API_KEY=sk-ant-...
-GOOGLE_API_KEY=AIza...
-GROQ_API_KEY=gsk_...
-DEEPSEEK_API_KEY=...
-TAVILY_API_KEY=tvly-...
+ANTHROPIC_API_KEY=sk-ant-...   # opcional: modelos Claude
+GOOGLE_API_KEY=AIza...         # opcional: imagens e vídeos do Criador de Mídia
+TAVILY_API_KEY=tvly-...        # opcional: sem ela, a busca usa o DuckDuckGo
 
 # Timeouts da API Tavily (em segundos, fallback DuckDuckGo)
 TAVILY_TIMEOUT_RAPIDA=10
@@ -30,23 +28,29 @@ TAVILY_TIMEOUT_PROFUNDA=20
 
 # Supabase
 SUPABASE_URL=https://xxxxx.supabase.co
-SUPABASE_KEY=eyJhbGc...
+SUPABASE_KEY=sb_publishable_...   # chave pública; nunca a secret/service_role
 # Use o Session pooler: a conexão direta (db.xxxxx.supabase.co) é só IPv6 e falha em muitas redes
 SUPABASE_DB_URL=postgresql://postgres.xxxxx:senha@aws-1-us-east-1.pooler.supabase.com:5432/postgres
 
 # App
 CORS_ORIGINS=http://localhost:3000,https://multiagentes.migliorinlabs.cloud
-SKIP_PDF_LOAD=0   # Defina 1 para pular o RAG (útil em testes)
+
+# Modelos (padrões)
+ORCHESTRATOR_MODEL_ID=gpt-5.4-mini   # orquestrador, se o usuário não escolher outro
+DEFAULT_MODEL_ID=gpt-5.4-nano        # especialistas
+
+# LangSmith (opcional): envia o conteúdo das conversas para o painel da LangChain
+LANGSMITH_TRACING=false
+LANGSMITH_API_KEY=
 ```
 
-### 4. Supabase Storage (Mídia)
+### Supabase
 
-O backend agora armazena imagens e vídeos gerados diretamente no Supabase Storage:
-1. No painel do Supabase, vá em **Storage** > **New Bucket**
-2. Nomeie o bucket como **`media`**
-3. Marque a opção **Public bucket** para que as imagens sejam acessíveis sem autenticação
+Na primeira subida, o backend cria sozinho (de forma idempotente): o schema `langgraph`, as tabelas do checkpointer e as do sistema, o RLS de todas elas e o bucket privado `midia` com a política "cada usuário na própria pasta". Não há passo manual no painel, exceto:
 
-### 5. Setup do Frontend (injetado em build time)
+- **Authentication → Sign In / Providers → Allow new users to sign up: desligado.** O acesso é só por convite (Authentication → Users → Invite).
+
+### Frontend (injetado em build time)
 
 Em desenvolvimento, crie `frontend/.env.local` a partir de `frontend/.env.example`.
 
@@ -58,8 +62,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGc...
 
 > Em produção, as variáveis tanto do frontend quanto do backend devem ficar centralizadas no arquivo `.env` (ou outro método de injeção direto de envs) na raiz do servidor, já que o build ocorre localmente na Hostinger.
 
-> **⚠️ CRÍTICO — `.env` da VPS deve conter `SUPABASE_DB_URL`!**  
-> Sem essa variável no `.env` do servidor, o backend não inicializa o banco PostgreSQL, resultando em **histórico de chats desativado** e **RAG global (PDF) quebrado**. O `docker-compose.prod.yml` passa essa variável explicitamente para o container backend.
+> **`SUPABASE_DB_URL` é obrigatória.** Sem ela o backend não sobe: memória das conversas, documentos e mídias moram no Postgres.
 
 ---
 
@@ -80,7 +83,7 @@ O `start.sh`:
 3. Encerra instâncias anteriores com `stop.sh`
 4. Sobe `uv run main.py` e `pnpm dev`, com a saída prefixada por `[api]` e `[web]`
 
-> O backend leva cerca de 1 minuto para ficar pronto: na inicialização o Agno inspeciona as tabelas do schema `ai` no Supabase. Se o frontend travar em "Compiling", apague `frontend/.next` (cache do Next.js).
+> Se o frontend travar em "Compiling", apague `frontend/.next` (cache do Next.js).
 
 ### Windows
 
@@ -98,17 +101,18 @@ O `start.bat`:
 
 | Serviço | Porta |
 |---------|-------|
-| Backend (FastAPI) | 8000 |
-| Backend v2 (LangGraph, em migração) | 8001 |
+| Backend (FastAPI + LangGraph) | 8000 |
 | Frontend (Next.js) | 3000 |
 
-### Backend v2 (LangGraph)
+### Backend sozinho
 
 ```bash
 cd backend
-uv run servidor_v2.py                     # API v2 em http://127.0.0.1:8001
-uv run python -m scripts.conversar_v2     # chat de terminal (outra aba); pede e-mail e senha da sua conta
+uv run main.py                         # API em http://127.0.0.1:8000
+uv run python -m scripts.conversar     # chat de terminal (outra aba); pede e-mail e senha da sua conta
 ```
+
+### Migração dos dados da versão Agno (já executada)
 
 Para levar as transcrições antigas (`backend/transcricoes.json`) para o banco, como dados da sua conta (pode repetir sem duplicar):
 
@@ -116,17 +120,13 @@ Para levar as transcrições antigas (`backend/transcricoes.json`) para o banco,
 uv run python -m scripts.migracoes.importar_transcricoes --email voce@exemplo.com
 ```
 
-Para levar os PDFs já indexados pelo Agno (`ai.pdf_documents`) para o v2, reaproveitando os embeddings e descartando cópias repetidas:
+Para levar os PDFs já indexados pelo Agno (`ai.pdf_documents`) para as tabelas novas, reaproveitando os embeddings e descartando cópias repetidas:
 
 ```bash
 uv run python -m scripts.migracoes.importar_documentos --email voce@exemplo.com
 ```
 
-O pgvector do Supabase fica no schema `extensions`; o servidor usa `search_path = langgraph, extensions`.
-
-A API v2 exige login: o chat de terminal faz o login no Supabase Auth com a sua conta e envia o token. A senha não é exibida nem gravada.
-
-Na primeira subida o servidor cria o schema `langgraph` no Postgres do Supabase e as tabelas do checkpointer (idempotente). Usa a mesma `SUPABASE_DB_URL` do backend atual.
+Os dois podem ser repetidos sem duplicar.
 
 **LangSmith (opcional):** para ver o passo a passo de cada execução no painel da LangChain, preencha `LANGSMITH_TRACING=true` e `LANGSMITH_API_KEY` no `backend/.env`. Isso envia o conteúdo das conversas para o serviço da LangChain; deixe desligado se não quiser.
 
@@ -249,9 +249,9 @@ docker exec -it multiagentes-frontend-1 env | grep SUPABASE
 docker exec -it multiagentes-backend-1 env | grep SUPABASE
 ```
 
-### Histórico de chats não retorna / RAG PDF "Base de conhecimento não inicializada"
+### Backend não sobe: erro de conexão com o Postgres
 
-**Causa:** `SUPABASE_DB_URL` ausente no `.env` da VPS. O backend não consegue conectar ao PostgreSQL.
+**Causa:** `SUPABASE_DB_URL` ausente ou apontando para a conexão direta (só IPv6). Use o Session pooler.
 
 **Diagnóstico:**
 ```bash
@@ -291,15 +291,10 @@ curl https://api.migliorinlabs.cloud/health
 # Deve retornar: {"status": "ok"}
 ```
 
-### Aviso: "Missing columns {'run_status'} in table ai.agno_approvals"
+### Frontend mostra "Sessão expirada" ou "Não foi possível falar com o servidor"
 
-**Causa:** Inconsistência de schema após atualização da biblioteca Agno.
-
-**Solução:** Executar as seguintes queries no SQL Editor do Supabase:
-```sql
-ALTER TABLE ai.sessions ADD COLUMN IF NOT EXISTS title TEXT;
-ALTER TABLE ai.agno_approvals ADD COLUMN IF NOT EXISTS run_status TEXT;
-```
+- Sessão expirada: saia e entre de novo.
+- Servidor: confira `NEXT_PUBLIC_API_URL` (no build) e se a origem do frontend está em `CORS_ORIGINS`.
 
 ---
 

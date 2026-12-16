@@ -1,7 +1,7 @@
 """Chat de terminal com a API v2 (LangGraph).
 
-Com o servidor rodando (`uv run servidor_v2.py`), a partir de backend/:
-    uv run python -m scripts.conversar_v2 [--modelo claude-sonnet-5-5] [--conversa ID]
+Com o servidor rodando (`uv run main.py`), a partir de backend/:
+    uv run python -m scripts.conversar [--modelo claude-sonnet-5-5] [--conversa ID]
 
 Pede e-mail e senha da sua conta (Supabase Auth). A senha não é exibida nem gravada;
 o token fica só na memória enquanto o chat roda.
@@ -19,7 +19,7 @@ from supabase import create_client
 
 from config.settings import settings
 
-API = "http://127.0.0.1:8001"
+API = "http://127.0.0.1:8000"
 CINZA, NORMAL = "\033[90m", "\033[0m"
 
 

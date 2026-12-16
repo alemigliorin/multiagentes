@@ -8,8 +8,8 @@ from grafo.contexto import Contexto
 from grafo.documentos import PdfInvalido, dividir_em_trechos, ler_pdf
 from grafo.especialistas.base import criar_especialista
 from grafo.ferramentas.documentos import ferramentas_documentos
+from main import LIMITE_PDF, criar_app
 from scripts.migracoes.importar_documentos import escolher_documentos
-from servidor_v2 import LIMITE_PDF, criar_app
 from tests.api_v2.tokens import USUARIO_A, USUARIO_B, ChaveTeste, verificador_de_teste
 from tests.grafo.conftest import ModeloFalso
 from tests.grafo.pdf_teste import EmbeddingsFalsos, gerar_pdf

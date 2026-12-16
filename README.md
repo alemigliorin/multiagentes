@@ -6,9 +6,9 @@ Sistema de múltiplos agentes de IA especializados, orquestrados de forma inteli
 
 | Camada | Tecnologia | Porta |
 |--------|-----------|-------|
-| Backend (API) | Python, FastAPI, Agno | 8000 |
+| Backend (API) | Python, FastAPI, LangGraph | 8000 |
 | Frontend | Next.js 16, React 18, TypeScript | 3000 |
-| Banco de Dados | Supabase (Auth + DB) + PgVector | — |
+| Banco de Dados | Supabase (Auth, Postgres com pgvector, Storage) | — |
 
 ## Documentação
 
@@ -59,27 +59,20 @@ pnpm dev
 |--------|-----------|
 | `start.sh` / `start.bat` | Inicia backend + frontend (Mac/Linux / Windows) |
 | `stop.sh` / `stop.bat` | Encerra os processos nas portas 8000 e 3000 |
-| `backend/test.bat` | Roda o pytest com cobertura |
-| `backend/servidor_v2.py` | API v2 em LangGraph (porta 8001, em migração) |
-| `backend/scripts/conversar_v2.py` | Chat de terminal com a API v2 |
-| `backend/scripts/diagnostico/` | Verificações manuais contra serviços reais (veja o README da pasta) |
+| `test.bat` | Roda o pytest com cobertura (Windows) |
+| `backend/scripts/conversar.py` | Chat de terminal com a API (faz login com a sua conta) |
+| `backend/scripts/migracoes/` | Importação dos dados da versão Agno (já executada) |
 | `quality.bat` | Linting, segurança e auditoria de deps |
 | `scripts/validate-local.bat` | Simula build de produção localmente |
 
-## Diagnóstico Rápido
+## Testes
 
 ```bash
 cd backend
-
-# Testa busca web (Tavily + Pesquisador + Orquestrador)
-SKIP_PDF_LOAD=1 uv run python -m scripts.diagnostico.diag_search
-
-# Testa conexão com banco de dados
-uv run python -m scripts.diagnostico.diag_db_conn
-
-# Testa inicialização do RAG (PDF Knowledge)
-uv run python -m scripts.diagnostico.diag_pdf_init
+uv run pytest
 ```
+
+Nenhum teste chama serviços reais. Detalhes em [docs/TESTING.md](docs/TESTING.md).
 
 ## Verificação Antes do Push
 
@@ -91,7 +84,7 @@ uv run python -m scripts.diagnostico.diag_pdf_init
 
 ## Stack Resumida
 
-**Backend:** Python · FastAPI · Agno (migrando para LangGraph) · OpenAI · Anthropic · Google AI · Groq · Tavily · Supabase · PgVector · FFmpeg
+**Backend:** Python · FastAPI · LangGraph / LangChain · OpenAI · Anthropic · Google GenAI · Tavily · Supabase · pgvector
 
 **Frontend:** Next.js · React · TypeScript · Tailwind CSS · Zustand · Radix UI · Framer Motion
 
