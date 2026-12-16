@@ -2,6 +2,7 @@
 Testes de integração para routers/uploads.py.
 Usa um app FastAPI mínimo para evitar a inicialização do AgentOS.
 """
+
 import io
 from unittest.mock import MagicMock, patch
 
@@ -17,6 +18,7 @@ client = TestClient(_app)
 
 
 # ── PDF ──────────────────────────────────────────────────────────────────────
+
 
 def test_upload_pdf_valid(tmp_path, monkeypatch):
     """PDF com nome correto deve ser aceito e retornar texto extraído."""
@@ -108,6 +110,7 @@ def test_upload_pdf_uses_uuid_filename(tmp_path, monkeypatch):
 
 
 # ── VÍDEO ─────────────────────────────────────────────────────────────────────
+
 
 def test_upload_video_valid(tmp_path, monkeypatch):
     """Vídeo com creator válido deve ser salvo com sucesso."""

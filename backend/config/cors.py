@@ -11,10 +11,6 @@ def parse_allowed_origins(raw_origins: str = None) -> list[str]:
     raw = raw_origins or settings.CORS_ORIGINS
 
     # Suporte a múltiplos separadores (vírgula ou ponto e vírgula) e limpeza de espaços/aspas
-    origins = [
-        o.strip().strip("'").strip('"').rstrip('/')
-        for o in re.split(r'[;,]', raw)
-        if o.strip()
-    ]
+    origins = [o.strip().strip("'").strip('"').rstrip("/") for o in re.split(r"[;,]", raw) if o.strip()]
 
     return origins

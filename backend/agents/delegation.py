@@ -17,11 +17,13 @@ def _delegate(agent, input_text: str, label: str) -> str:
         logging.error(f"Erro na delegação para {label}: {e}")
         return f"Desculpe, ocorreu um erro ao processar sua solicitação com o {label}."
 
+
 def create_delegation(agent_or_factory, label: str, docstring: str):
     """
     Cria uma função de delegação para o Orquestrador.
     Suporta instâncias de Agent ou callables (para lazy loading).
     """
+
     def delegate(input_text: str, **kwargs) -> str:
         # Resolve o agente: se for função, chama; se não, usa a instância
         agent = agent_or_factory() if callable(agent_or_factory) else agent_or_factory

@@ -8,17 +8,17 @@ router = APIRouter()
 
 # Mapa explícito de model_id → provider
 MODEL_PROVIDER_MAP: dict[str, str] = {
-    'gpt-5.4-mini':             'openai',
-    'gpt-5.4-nano':             'openai',
-    'gpt-4o':                   'openai',
-    'gpt-4o-mini':              'openai',
-    'claude-sonnet-5-5':        'anthropic',
-    'claude-haiku-5-5':         'anthropic',
-    'claude-sonnet-4-6':        'anthropic',
-    'claude-haiku-4-5-20251001': 'anthropic',
-    'gemini-2.5-flash':         'google',
-    'llama-3.3-70b-versatile':  'groq',
-    'deepseek-chat':            'deepseek',
+    "gpt-5.4-mini": "openai",
+    "gpt-5.4-nano": "openai",
+    "gpt-4o": "openai",
+    "gpt-4o-mini": "openai",
+    "claude-sonnet-5-5": "anthropic",
+    "claude-haiku-5-5": "anthropic",
+    "claude-sonnet-4-6": "anthropic",
+    "claude-haiku-4-5-20251001": "anthropic",
+    "gemini-2.5-flash": "google",
+    "llama-3.3-70b-versatile": "groq",
+    "deepseek-chat": "deepseek",
 }
 
 
@@ -30,10 +30,7 @@ async def set_orchestrator_model(model_id: str):
     """
     provider = MODEL_PROVIDER_MAP.get(model_id)
     if not provider:
-        return JSONResponse(
-            status_code=400,
-            content={"error": f"Modelo desconhecido: {model_id}. Modelos válidos: {list(MODEL_PROVIDER_MAP.keys())}"}
-        )
+        return JSONResponse(status_code=400, content={"error": f"Modelo desconhecido: {model_id}. Modelos válidos: {list(MODEL_PROVIDER_MAP.keys())}"})
 
     try:
         orquestrador.model = get_model(provider, id=model_id)

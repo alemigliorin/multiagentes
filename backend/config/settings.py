@@ -1,4 +1,3 @@
-
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -7,11 +6,8 @@ class Settings(BaseSettings):
     Centralized configuration for the multi-agent backend.
     Loads from environment variables and provides defaults.
     """
-    model_config = SettingsConfigDict(
-        env_file=".env",
-        env_file_encoding="utf-8",
-        extra="ignore"
-    )
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     # API Keys
     OPENAI_API_KEY: str | None = None
@@ -44,5 +40,6 @@ class Settings(BaseSettings):
     # Storage Paths
     UPLOAD_TMP_DIR: str = "tmp/uploads"
     VIDEO_BASE_DIR: str = "videos"
+
 
 settings = Settings()

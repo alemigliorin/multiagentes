@@ -12,6 +12,7 @@ load_dotenv()
 # Client será inicializado sob demanda para evitar crash se a chave faltar no startup
 _client = None
 
+
 def get_client():
     global _client
     if _client is None:
@@ -60,6 +61,7 @@ def gerar_imagem(prompt: str) -> str:
 
     try:
         from storage import upload_media
+
         client = get_client()
         if not client:
             return "Erro: GOOGLE_API_KEY não configurada no ambiente (.env)."
@@ -72,13 +74,13 @@ def gerar_imagem(prompt: str) -> str:
         )
         if result and result.generated_images:
             image_bytes = result.generated_images[0].image.image_bytes
-            
+
             # Fazer upload para o Supabase
             public_url = upload_media(image_bytes, f"images/{filename}", "image/png")
-            
+
             if not public_url:
                 return "Erro ao salvar a imagem no Supabase Storage."
-                
+
             return f"Sucesso: Imagem gerada! Entregue o seguinte markdown ao usuário na sua resposta:\n![Imagem gerada]({public_url})"
         else:
             return "Falha ao gerar a imagem: Nenhuma imagem retornada pela API."
@@ -196,16 +198,17 @@ def consultar_status_video(job_id: str) -> str:
                         video_bytes.extend(chunk)
 
                     from storage import upload_media
+
                     output_path = job["output_path"]
                     public_url = upload_media(bytes(video_bytes), output_path, "video/mp4")
-                    
+
                     if not public_url:
                         return "Vídeo concluído, mas falhou ao fazer upload para o Supabase Storage."
 
                     job["status"] = "completed"
                     job["public_url"] = public_url
                     _save_jobs(jobs)
-                    
+
                     return f"VÍDEO CONCLUÍDO E BAIXADO COM SUCESSO! Informe ao usuário e entregue o seguinte link para download:\n{public_url}"
                 else:
                     return f"Vídeo concluído, mas falhou ao baixar: HTTP {vid_resp.status_code}"

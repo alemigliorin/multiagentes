@@ -2,6 +2,7 @@
 Testes unitários para agents/factory.py.
 Verifica que get_model() retorna a instância correta para cada provider.
 """
+
 from agno.models.anthropic import Claude
 from agno.models.deepseek import DeepSeek
 from agno.models.google import Gemini

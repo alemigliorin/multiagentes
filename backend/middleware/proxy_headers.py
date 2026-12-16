@@ -4,9 +4,10 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 class DisableProxyBufferingMiddleware:
     """
     Middleware that adds headers to disable proxy buffering for streaming responses.
-    This is critical for Hostinger/OpenResty to prevent 'TypeError: network error' 
+    This is critical for Hostinger/OpenResty to prevent 'TypeError: network error'
     during long-running research tasks.
     """
+
     def __init__(self, app: ASGIApp):
         self.app = app
 

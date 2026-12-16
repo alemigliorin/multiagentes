@@ -49,4 +49,3 @@ async def verify_auth(request: Request):
 
     except Exception as e:
         return False, f"Authentication failed: {str(e)}"
-

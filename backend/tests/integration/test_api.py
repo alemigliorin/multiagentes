@@ -2,6 +2,7 @@
 Testes de integração para os endpoints principais da API.
 Usa mock do orquestrador para evitar inicialização real do AgentOS.
 """
+
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -19,6 +20,7 @@ def client():
 
     with patch("agents.orchestrator.orquestrador", mock_agent):
         from main import app
+
         yield TestClient(app)
 
 

@@ -14,9 +14,11 @@ from knowledge.pdf_knowledge import get_pdf_knowledge
 
 router = APIRouter()
 
+
 def is_safe_file(filename: str, allowed_extensions: set) -> bool:
     """Valida extensão básica."""
     return "." in filename and filename.rsplit(".", 1)[1].lower() in allowed_extensions
+
 
 @router.post("/upload-pdf")
 async def upload_pdf(file: UploadFile = File(...), save_to_rag: str = Form("false")):
@@ -28,7 +30,7 @@ async def upload_pdf(file: UploadFile = File(...), save_to_rag: str = Form("fals
         # Validação básica de tipo
         content_type, _ = mimetypes.guess_type(file.filename)
         if content_type != "application/pdf":
-             return JSONResponse(status_code=400, content={"error": "Apenas arquivos PDF são permitidos."})
+            return JSONResponse(status_code=400, content={"error": "Apenas arquivos PDF são permitidos."})
 
         upload_dir = Path(settings.UPLOAD_TMP_DIR)
         upload_dir.mkdir(parents=True, exist_ok=True)
@@ -47,23 +49,19 @@ async def upload_pdf(file: UploadFile = File(...), save_to_rag: str = Form("fals
                 return JSONResponse(status_code=500, content={"error": "Base de conhecimento não inicializada."})
 
             knowledge.add_content(path=str(file_path), reader=PDFReader())
-            file_path.unlink() # Limpa temporário
+            file_path.unlink()  # Limpa temporário
             return {"status": "success", "mode": "rag", "message": "Documento indexado com sucesso."}
         else:
             reader = PDFReader()
             documents = reader.read(pdf=str(file_path))
             extracted_text = "\n\n".join([doc.content for doc in documents if doc.content])
-            file_path.unlink() # Limpa temporário
-            return {
-                "status": "success",
-                "mode": "temporary",
-                "extracted_text": extracted_text,
-                "original_name": file.filename
-            }
+            file_path.unlink()  # Limpa temporário
+            return {"status": "success", "mode": "temporary", "extracted_text": extracted_text, "original_name": file.filename}
 
     except Exception as e:
         logging.exception("Erro no upload de PDF")
         return JSONResponse(status_code=500, content={"error": str(e)})
+
 
 @router.post("/upload-video")
 async def upload_video(file: UploadFile = File(...), creator_name: str = Form(...)):
@@ -88,12 +86,7 @@ async def upload_video(file: UploadFile = File(...), creator_name: str = Form(..
         with open(file_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
 
-        return {
-            "status": "success",
-            "message": "Vídeo salvo com sucesso",
-            "path": str(file_path),
-            "original_name": file.filename
-        }
+        return {"status": "success", "message": "Vídeo salvo com sucesso", "path": str(file_path), "original_name": file.filename}
 
     except Exception as e:
         logging.exception("Erro no upload de vídeo")

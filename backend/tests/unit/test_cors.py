@@ -2,6 +2,7 @@
 Testes unitários para config/cors.py.
 parse_allowed_origins() é lógica pura — sem I/O externo.
 """
+
 from config.cors import parse_allowed_origins
 
 

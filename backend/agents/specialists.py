@@ -8,47 +8,25 @@ from reels_tools import get_creator_transcripts, list_available_creators
 
 # --- PESQUISADOR ---
 def get_pesquisador():
-    return create_agent(
-        name="pesquisador",
-        model=get_model("openai", id=settings.DEFAULT_MODEL_ID),
-        description="Agente focado em buscar dados atuais na internet.",
-        tools=[busca_rapida, busca_profunda],
-        instructions_file="prompts/pesquisador.md",
-        db_url=settings.SUPABASE_DB_URL
-    )
+    return create_agent(name="pesquisador", model=get_model("openai", id=settings.DEFAULT_MODEL_ID), description="Agente focado em buscar dados atuais na internet.", tools=[busca_rapida, busca_profunda], instructions_file="prompts/pesquisador.md", db_url=settings.SUPABASE_DB_URL)
+
 
 # --- COPYWRITER ---
 def get_copywriter():
     return create_agent(
-        name="copywriter",
-        model=get_model("openai", id=settings.DEFAULT_MODEL_ID),
-        description="Agente Copywriter que busca no RAG o estilo do expert e escreve.",
-        tools=[get_creator_transcripts, list_available_creators],
-        instructions_file="prompts/copywriter.md",
-        db_url=settings.SUPABASE_DB_URL,
-        num_history_runs=10
+        name="copywriter", model=get_model("openai", id=settings.DEFAULT_MODEL_ID), description="Agente Copywriter que busca no RAG o estilo do expert e escreve.", tools=[get_creator_transcripts, list_available_creators], instructions_file="prompts/copywriter.md", db_url=settings.SUPABASE_DB_URL, num_history_runs=10
     )
+
 
 # --- JURÍDICO ---
 def get_juridico():
-    return create_agent(
-        name="juridico",
-        model=get_model("openai", id=settings.DEFAULT_MODEL_ID),
-        description="Especialista em compliance e leis de defesa do consumidor.",
-        instructions_file="prompts/juridico.md",
-        db_url=settings.SUPABASE_DB_URL,
-        num_history_runs=3
-    )
+    return create_agent(name="juridico", model=get_model("openai", id=settings.DEFAULT_MODEL_ID), description="Especialista em compliance e leis de defesa do consumidor.", instructions_file="prompts/juridico.md", db_url=settings.SUPABASE_DB_URL, num_history_runs=3)
+
 
 # --- CRIADOR EXPERTS ---
 def get_criador_experts():
-    return create_agent(
-        name="criador_experts",
-        model=get_model("openai", id=settings.DEFAULT_MODEL_ID),
-        description="Agente estrategista para criar Personas e Big Ideas.",
-        instructions_file="prompts/criador_experts.md",
-        db_url=settings.SUPABASE_DB_URL
-    )
+    return create_agent(name="criador_experts", model=get_model("openai", id=settings.DEFAULT_MODEL_ID), description="Agente estrategista para criar Personas e Big Ideas.", instructions_file="prompts/criador_experts.md", db_url=settings.SUPABASE_DB_URL)
+
 
 # --- CRIADOR MÍDIA ---
 def get_criador_midia():
@@ -62,6 +40,7 @@ def get_criador_midia():
         num_history_runs=10,
     )
 
+
 # --- AGENTE PDF ---
 def get_agente_pdf():
     return create_agent(
@@ -72,5 +51,5 @@ def get_agente_pdf():
         search_knowledge=True,
         instructions_file="prompts/agente_pdf.md",
         db_url=settings.SUPABASE_DB_URL,
-        num_history_runs=3
+        num_history_runs=3,
     )

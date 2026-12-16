@@ -1,4 +1,3 @@
-
 import logging
 import sys
 import time
@@ -11,10 +10,12 @@ from dotenv import load_dotenv
 def safe_print(*args, **kwargs):
     content = " ".join(map(str, args))
     try:
-        sys.stdout.buffer.write((content + "\n").encode('utf-8'))
+        sys.stdout.buffer.write((content + "\n").encode("utf-8"))
         sys.stdout.flush()
     except Exception:
         print(content)
+
+
 # Carregar variáveis de ambiente
 load_dotenv()
 
@@ -23,6 +24,7 @@ from agents.orchestrator import acionar_pesquisador, orquestrador
 
 # Habilitar logs para ver as chamadas de ferramentas
 logging.basicConfig(level=logging.INFO)
+
 
 def test_tavily_direct():
     safe_print("--- Testando Tavily diretamente ---")
@@ -34,6 +36,7 @@ def test_tavily_direct():
     except Exception as e:
         safe_print(f"Erro no Tavily direto: {e}")
         return False
+
 
 def test_agent_search():
     safe_print("\n--- Testando Agente Pesquisador ---")
@@ -47,6 +50,7 @@ def test_agent_search():
         safe_print(f"Erro no Agente: {e}")
         return False
 
+
 def test_orchestrator():
     safe_print("\n--- Testando Orquestrador ---")
     try:
@@ -59,6 +63,7 @@ def test_orchestrator():
     except Exception as e:
         safe_print(f"Erro no Orquestrador: {e}")
         return False
+
 
 if __name__ == "__main__":
     start_total = time.time()

@@ -19,14 +19,12 @@ async def unified_middleware(request: Request, call_next):
     # Nota: verify_auth deve lidar com quais caminhos são públicos vs privados
     auth_result = await verify_auth(request)
     if isinstance(auth_result, tuple) and not auth_result[0]:
-        return JSONResponse(
-            status_code=401,
-            content={"detail": auth_result[1]}
-        )
+        return JSONResponse(status_code=401, content={"detail": auth_result[1]})
 
     # 3. Continuar para o próximo middleware/handler
     response = await call_next(request)
     return response
+
 
 def setup_middlewares(app):
     """

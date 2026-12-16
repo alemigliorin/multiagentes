@@ -20,6 +20,7 @@ MODEL_REGISTRY = {
     "deepseek": lambda model_id, api_key: DeepSeek(id=model_id, api_key=api_key),
 }
 
+
 def get_model(provider: str = "openai", **kwargs):
     """
     Instancia o provedor de LLM adequado usando o registry.
@@ -38,6 +39,7 @@ def get_model(provider: str = "openai", **kwargs):
     # Fallback para OpenAI com aviso
     logging.warning(f"Provedor LLM desconhecido: {provider}. Usando fallback para OpenAI.")
     return OpenAIChat(id=settings.DEFAULT_MODEL_ID, api_key=settings.OPENAI_API_KEY)
+
 
 def create_agent(name, description, tools=None, instructions_file=None, db_url=None, **kwargs):
     """
