@@ -173,7 +173,7 @@ git status                       # confira que não há alteração local que vo
 git fetch origin && git reset --hard origin/main
 ssh-keygen -t ed25519 -N "" -C github-deploy -f ~/.ssh/github_deploy
 echo "command=\"$(pwd)/scripts/deploy.sh\",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty $(cat ~/.ssh/github_deploy.pub)" >> ~/.ssh/authorized_keys
-cat ~/.ssh/github_deploy          # chave privada: vai para o secret VPS_SSH_KEY
+base64 -w0 ~/.ssh/github_deploy; echo   # chave privada numa linha só: vai para o secret VPS_SSH_KEY
 cat /etc/ssh/ssh_host_ed25519_key.pub   # chave do servidor: vai para a variável VPS_HOST_KEY
 ```
 

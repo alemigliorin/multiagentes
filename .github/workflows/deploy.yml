@@ -126,7 +126,14 @@ jobs:
         run: |
           [ -n "$HOST" ] && [ -n "$CHAVE" ] && [ -n "$CHAVE_DO_SERVIDOR" ] || { echo "Faltam VPS_HOST, VPS_SSH_KEY (secrets do ambiente produção) ou VPS_HOST_KEY (variável)."; exit 1; }
           install -m 700 -d ~/.ssh
-          printf '%s\n' "$CHAVE" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          # A chave pode vir como texto (BEGIN/END) ou numa linha só em base64 (base64 -w0), que resiste a copiar e colar
+          if printf '%s' "$CHAVE" | grep -q 'BEGIN OPENSSH PRIVATE KEY'; then
+            printf '%s\n' "$CHAVE" | tr -d '\r' > ~/.ssh/deploy
+          else
+            printf '%s' "$CHAVE" | tr -d ' \r\n' | base64 -d > ~/.ssh/deploy
+          fi
+          chmod 600 ~/.ssh/deploy
+          ssh-keygen -y -f ~/.ssh/deploy > /dev/null || { echo "VPS_SSH_KEY não é uma chave privada válida. Gere de novo e cole a saída de 'base64 -w0 ~/.ssh/github_deploy'."; exit 1; }
           # Só aceita o servidor cuja chave foi copiada da própria VPS (sem confiar na primeira conexão)
           if [ "$PORTA" = 22 ]; then alvo="$HOST"; else alvo="[$HOST]:$PORTA"; fi
           printf '%s %s\n' "$alvo" "$CHAVE_DO_SERVIDOR" > ~/.ssh/known_hosts
