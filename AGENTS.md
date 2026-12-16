@@ -26,7 +26,7 @@ Use esta tabela para saber qual documento atualizar para cada tipo de mudança:
 | `docker-compose*.yml` — novos serviços ou portas | `docs/DEPLOY.md` e `README.md` (tabela de portas) |
 | `.github/workflows/` — mudanças no CI/CD | `docs/DEPLOY.md` (seção CI/CD) e `docs/TESTING.md` (seção CI/CD) |
 | `tests/` — novos testes ou mudança de estratégia | `docs/TESTING.md` (tabela de cobertura) |
-| `start.bat`, `stop.bat`, novos scripts `.bat` | `README.md` (tabela de scripts) e `docs/DEPLOY.md` |
+| `start.sh`, `stop.sh`, `start.bat`, `stop.bat`, novos scripts | `README.md` (tabela de scripts) e `docs/DEPLOY.md` |
 | Qualquer mudança que afete o fluxo geral | `docs/ARCHITECTURE.md` (seção Fluxo de uma Requisição) |
 
 ---

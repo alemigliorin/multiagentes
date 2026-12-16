@@ -6,47 +6,45 @@ A estratégia é dividida em duas camadas complementares:
 
 | Camada | Ferramenta | Quando usar |
 |--------|-----------|-------------|
-| Diagnóstico | Scripts manuais (`test_*.py`) | Verificar integrações externas em tempo real |
+| Diagnóstico | Scripts manuais (`scripts/diagnostico/diag_*.py`) | Verificar integrações externas em tempo real |
 | Automatizado | pytest (unit + integration) | CI/CD, antes de todo push |
 
 ---
 
 ## Scripts de Diagnóstico
 
-Localizados na raiz do `backend/`. Usam os módulos refatorados (`agents/`, `config/`, `knowledge/`) e requerem variáveis de ambiente reais configuradas no `.env`.
+Localizados em `backend/scripts/diagnostico/`, rodados como módulo a partir de `backend/`. Não fazem parte do pytest e requerem variáveis de ambiente reais no `.env`. Também há `diag_search_perf` (tempo da Tavily), `diag_media` (geração de imagem) e `diag_rotas` (lista as rotas).
 
-### `test_search.py` — Busca Web
+### `diag_search` — Busca Web
 
 Testa três camadas em sequência:
 1. Conexão direta com a Tavily API
 2. Agente Pesquisador (`agents/specialists.py` → `get_pesquisador()`)
 3. Orquestrador delegando para o Pesquisador (`agents/orchestrator.py`)
 
-### `test_orq.py` — Orquestrador
+### `diag_orq` — Orquestrador
 
 Envia uma mensagem diretamente para o orquestrador (`orquestrador.run(...)`). Útil para testar delegação para o Criador de Mídia ou outros agentes.
 
-### `test_db_conn.py` — Banco de Dados
+### `diag_db_conn` — Banco de Dados
 
 Verifica conectividade com o PostgreSQL via `settings.SUPABASE_DB_URL` usando `psycopg2`.
 
-### `test_pdf_init.py` — RAG / PgVector
+### `diag_pdf_init` — RAG / PgVector
 
 Chama `get_pdf_knowledge()` de `knowledge/pdf_knowledge.py` e verifica se a base inicializa sem erros.
 
 ### Como rodar
 
-```powershell
-# Windows — todos os diagnósticos de uma vez
-test.bat
-
-# Individual
+```bash
 cd backend
-$env:SKIP_PDF_LOAD="1"; uv run test_search.py
-$env:SKIP_PDF_LOAD="1"; uv run test_orq.py
-uv run test_db_conn.py
-uv run test_pdf_init.py
+SKIP_PDF_LOAD=1 uv run python -m scripts.diagnostico.diag_search
+SKIP_PDF_LOAD=1 uv run python -m scripts.diagnostico.diag_orq
+uv run python -m scripts.diagnostico.diag_db_conn
+uv run python -m scripts.diagnostico.diag_pdf_init
 ```
+
+No PowerShell, defina a variável antes: `$env:SKIP_PDF_LOAD="1"`.
 
 > `SKIP_PDF_LOAD=1` ignora o carregamento do RAG quando não é o foco do teste.
 
@@ -60,14 +58,12 @@ backend/tests/
 ├── unit/
 │   ├── test_get_model.py              # agents/factory.py — get_model() para cada provider
 │   ├── test_cors.py                   # config/cors.py — parse_allowed_origins()
-│   ├── test_agent_wrappers.py         # Wrappers dos agentes especialistas
 │   ├── test_media_tools.py            # media_tools.py
 │   ├── test_reels_tools.py            # reels_tools.py
 │   └── test_transcripter.py          # transcripter.py
 └── integration/
     ├── test_api.py                    # Endpoints principais (health, CORS, OPTIONS)
     ├── test_uploads.py                # POST /upload-pdf e /upload-video
-    ├── test_vcr_agent.py              # Agentes com cassettes VCR
     └── cassettes/                     # Respostas gravadas para VCR
 ```
 
@@ -108,7 +104,7 @@ pythonpath = ["."]         # Permite imports como "from agents.factory import ..
 addopts = "-v --tb=short"
 
 [tool.coverage.run]
-omit = ["main.py", "test_*.py", "tests/*", ".venv/*"]
+omit = ["main.py", "scripts/*", "tests/*"]
 ```
 
 > **Nota para o IDE:** O IDE pode mostrar erros de import nos arquivos de teste porque não lê `pythonpath` do pytest. Os testes funcionam corretamente via `uv run pytest`. Para corrigir no IDE, configure o interpretador Python para apontar para `backend/.venv`.
@@ -117,9 +113,8 @@ omit = ["main.py", "test_*.py", "tests/*", ".venv/*"]
 
 ## Qualidade de Código
 
-```powershell
-# Todos os checks de uma vez
-quality.bat
+```bash
+# Windows — todos os checks de uma vez: quality.bat
 
 # Individual
 cd backend

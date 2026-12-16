@@ -67,8 +67,8 @@ multiagentes/
 │   │   ├── health.py      # GET /health
 │   │   └── uploads.py     # POST /upload-pdf, /upload-video
 │   ├── prompts/           # Instruções dos agentes (.md)
-│   ├── main.py            # Ponto de entrada FastAPI (43 linhas)
-│   └── agent.py           # Código legado (em processo de migração)
+│   ├── scripts/diagnostico/ # Verificações manuais contra serviços reais
+│   └── main.py            # Ponto de entrada FastAPI
 ├── frontend/              # Next.js (App Router)
 │   ├── src/app/           # Páginas (chat, login)
 │   ├── src/components/    # ChatArea, Sidebar, UI primitivos
@@ -77,6 +77,7 @@ multiagentes/
 ├── docker-compose.yml         # Desenvolvimento local
 ├── docker-compose.prod.yml    # Produção (imagens GHCR)
 ├── .github/workflows/         # CI/CD GitHub Actions
+├── start.sh / stop.sh         # Scripts Mac/Linux
 ├── start.bat / stop.bat       # Scripts Windows
 └── scripts/                   # Automação (verify-build, deploy)
 ```

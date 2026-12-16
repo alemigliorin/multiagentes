@@ -11,7 +11,7 @@
 
 ## Variáveis de Ambiente
 
-Crie um arquivo `.env` na raiz do projeto (ou em `backend/.env`). O `start.bat` copia automaticamente da raiz para `backend/` se necessário.
+Crie `backend/.env` a partir de `backend/.env.example` (ou um `.env` na raiz: `start.sh` e `start.bat` copiam para `backend/` se necessário).
 
 ### Backend
 
@@ -31,7 +31,8 @@ TAVILY_TIMEOUT_PROFUNDA=20
 # Supabase
 SUPABASE_URL=https://xxxxx.supabase.co
 SUPABASE_KEY=eyJhbGc...
-SUPABASE_DB_URL=postgresql://postgres:senha@db.xxxxx.supabase.co:5432/postgres
+# Use o Session pooler: a conexão direta (db.xxxxx.supabase.co) é só IPv6 e falha em muitas redes
+SUPABASE_DB_URL=postgresql://postgres.xxxxx:senha@aws-1-us-east-1.pooler.supabase.com:5432/postgres
 
 # App
 CORS_ORIGINS=http://localhost:3000,https://multiagentes.migliorinlabs.cloud
@@ -47,6 +48,8 @@ O backend agora armazena imagens e vídeos gerados diretamente no Supabase Stora
 
 ### 5. Setup do Frontend (injetado em build time)
 
+Em desenvolvimento, crie `frontend/.env.local` a partir de `frontend/.env.example`.
+
 ```env
 NEXT_PUBLIC_API_URL=http://localhost:8000
 NEXT_PUBLIC_SUPABASE_URL=https://xxxxx.supabase.co
@@ -61,20 +64,36 @@ NEXT_PUBLIC_OS_SECURITY_KEY=...   # Opcional
 
 ---
 
-## Desenvolvimento Local (Windows)
+## Desenvolvimento Local
+
+Pré-requisitos: `uv` (Python 3.12), Node.js 22 e pnpm. Instale as dependências uma vez com `uv sync` em `backend/` e `pnpm install` em `frontend/`.
+
+### Mac/Linux
+
+```bash
+./start.sh   # backend (8000) e frontend (3000) no mesmo terminal; Ctrl+C encerra
+./stop.sh    # libera as portas se algum processo ficar preso
+```
+
+O `start.sh`:
+1. Confere `uv`, `pnpm` e `node` (põe o Node 22 do Homebrew no PATH se preciso)
+2. Verifica `backend/.env` (copia da raiz se necessário) e avisa se faltar `frontend/.env.local`
+3. Encerra instâncias anteriores com `stop.sh`
+4. Sobe `uv run main.py` e `pnpm dev`, com a saída prefixada por `[api]` e `[web]`
+
+> O backend leva cerca de 1 minuto para ficar pronto: na inicialização o Agno inspeciona as tabelas do schema `ai` no Supabase. Se o frontend travar em "Compiling", apague `frontend/.next` (cache do Next.js).
+
+### Windows
 
 ```bat
-:: Inicia backend (8000) e frontend (3000)
 start.bat
-
-:: Encerra tudo
 stop.bat
 ```
 
 O `start.bat`:
 1. Verifica a existência do `.env` (copia da raiz para `backend/` se necessário)
 2. Abre Backend API em janela `cmd` separada via `uv run main.py`
-3. Abre Frontend em janela `cmd` separada via `npm run dev`
+3. Abre Frontend em janela `cmd` separada
 
 ### Portas
 

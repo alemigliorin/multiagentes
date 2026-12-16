@@ -22,8 +22,16 @@ Sistema de múltiplos agentes de IA especializados, orquestrados de forma inteli
 ### Pré-requisitos
 
 - Python 3.12+ com [uv](https://github.com/astral-sh/uv)
-- Node.js 18+
-- Arquivo `.env` configurado (veja [docs/DEPLOY.md](docs/DEPLOY.md#variáveis-de-ambiente))
+- Node.js 22 e [pnpm](https://pnpm.io)
+- `backend/.env` (modelo em `backend/.env.example`) e `frontend/.env.local` (modelo em `frontend/.env.example`). Detalhes em [docs/DEPLOY.md](docs/DEPLOY.md#variáveis-de-ambiente)
+
+### Rodar Localmente (Mac/Linux)
+
+```bash
+./start.sh
+```
+
+Inicia backend (porta 8000) e frontend (porta 3000) no mesmo terminal. `Ctrl+C` encerra os dois; `./stop.sh` libera as portas se algo ficar preso.
 
 ### Rodar Localmente (Windows)
 
@@ -31,11 +39,7 @@ Sistema de múltiplos agentes de IA especializados, orquestrados de forma inteli
 start.bat
 ```
 
-Inicia backend (porta 8000) e frontend (porta 3000) em janelas separadas.
-
-```bat
-stop.bat
-```
+Inicia backend e frontend em janelas separadas. `stop.bat` encerra tudo.
 
 ### Rodar Manualmente
 
@@ -46,32 +50,33 @@ uv run main.py
 
 # Frontend
 cd frontend
-npm run dev
+pnpm dev
 ```
 
 ## Scripts Utilitários
 
 | Script | O que faz |
 |--------|-----------|
-| `start.bat` | Inicia backend + frontend |
-| `stop.bat` | Encerra todos os processos |
-| `test.bat` | Roda diagnósticos + pytest |
+| `start.sh` / `start.bat` | Inicia backend + frontend (Mac/Linux / Windows) |
+| `stop.sh` / `stop.bat` | Encerra os processos nas portas 8000 e 3000 |
+| `backend/test.bat` | Roda o pytest com cobertura |
+| `backend/scripts/diagnostico/` | Verificações manuais contra serviços reais (veja o README da pasta) |
 | `quality.bat` | Linting, segurança e auditoria de deps |
 | `scripts/validate-local.bat` | Simula build de produção localmente |
 
 ## Diagnóstico Rápido
 
-```powershell
+```bash
 cd backend
 
 # Testa busca web (Tavily + Pesquisador + Orquestrador)
-$env:SKIP_PDF_LOAD="1"; uv run test_search.py
+SKIP_PDF_LOAD=1 uv run python -m scripts.diagnostico.diag_search
 
 # Testa conexão com banco de dados
-uv run test_db_conn.py
+uv run python -m scripts.diagnostico.diag_db_conn
 
 # Testa inicialização do RAG (PDF Knowledge)
-uv run test_pdf_init.py
+uv run python -m scripts.diagnostico.diag_pdf_init
 ```
 
 ## Verificação Antes do Push

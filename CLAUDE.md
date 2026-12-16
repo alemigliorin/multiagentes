@@ -27,7 +27,7 @@ Leia `AGENTS.md` antes de qualquer tarefa. Ele contém as regras universais do p
 
 ## Ambiente
 
-- Shell: bash (sintaxe Unix, mesmo no Windows)
+- Shell: bash/zsh (sintaxe Unix; desenvolvimento principal no Mac)
 - Gerenciador Python: `uv` (não `pip` diretamente)
 - Testes Python: `uv run pytest` a partir de `backend/`
-- Frontend: `npm` a partir de `frontend/`
+- Frontend: `pnpm` a partir de `frontend/` (Node 22)

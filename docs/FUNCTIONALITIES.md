@@ -6,48 +6,48 @@ O sistema possui 6 agentes especializados coordenados por um orquestrador centra
 
 ### Orquestrador
 
-- **Modelo:** OpenAI gpt-4o-mini (ou gpt-5-mini se disponível)
+- **Modelo:** OpenAI gpt-5.4-mini (`ORCHESTRATOR_MODEL_ID`; trocável pela tela via `/api/config/model`)
 - **Responsabilidade:** Recebe a mensagem do usuário, analisa a intenção e decide quais agentes acionar. Consolida as respostas antes de retornar ao frontend. É o agente padrão do sistema.
 - **Instruções:** `backend/prompts/orquestrador.md`
 
 ### Pesquisador
 
-- **Modelo:** OpenAI gpt-4o
+- **Modelo:** OpenAI gpt-5.4-nano (`DEFAULT_MODEL_ID`)
 - **Ferramentas:** `busca_rapida`, `busca_profunda` (Tavily API)
 - **Responsabilidade:** Pesquisa web em tempo real. Usado quando a resposta requer dados atualizados que não estão no conhecimento do modelo.
 - **Instruções:** `backend/prompts/pesquisador.md`
 
 ### Copywriter
 
-- **Modelo:** OpenAI gpt-4o
+- **Modelo:** OpenAI gpt-5.4-nano (`DEFAULT_MODEL_ID`)
 - **Ferramentas:** `get_creator_transcripts`, `list_available_creators`
 - **Responsabilidade:** Criação de conteúdo persuasivo, copies e textos de marketing baseados no estilo de criadores de referência.
 - **Instruções:** `backend/prompts/copywriter.md`
 
 ### Jurídico
 
-- **Modelo:** OpenAI gpt-4o
+- **Modelo:** OpenAI gpt-5.4-nano (`DEFAULT_MODEL_ID`)
 - **Ferramentas:** Nenhuma
 - **Responsabilidade:** Análise de compliance, revisão de termos, avaliação de riscos legais e interpretação de legislação.
 - **Instruções:** `backend/prompts/juridico.md`
 
 ### Criador de Experts
 
-- **Modelo:** OpenAI gpt-4o
+- **Modelo:** OpenAI gpt-5.4-nano (`DEFAULT_MODEL_ID`)
 - **Ferramentas:** Nenhuma
 - **Responsabilidade:** Criação de personas, big ideas, estratégias de posicionamento e frameworks de conteúdo.
 - **Instruções:** `backend/prompts/criador_experts.md`
 
 ### Criador de Mídia
 
-- **Modelo:** Google Gemini 2.5-flash
+- **Modelo:** Google Gemini 2.5-flash (`CRIADOR_MIDIA_MODEL_ID`)
 - **Ferramentas:** `gerar_imagem`, `gerar_video`, `consultar_status_video`
 - **Responsabilidade:** Geração de imagens e vídeos via Google Generative AI.
 - **Instruções:** `backend/prompts/criador_midia.md`
 
 ### Agente PDF
 
-- **Modelo:** OpenAI gpt-4o
+- **Modelo:** OpenAI gpt-5.4-nano (`DEFAULT_MODEL_ID`)
 - **Ferramentas:** Knowledge base PgVector (RAG)
 - **Responsabilidade:** Análise e resposta a perguntas sobre documentos PDF previamente carregados.
 - **Instruções:** `backend/prompts/agente_pdf.md`
