@@ -3,13 +3,21 @@
 Com o servidor rodando (`uv run servidor_v2.py`), a partir de backend/:
     uv run python -m scripts.conversar_v2 [--modelo claude-sonnet-5-5] [--conversa ID]
 
-Comandos: /modelo <id>  troca o modelo | /nova  começa outra conversa | /historico | /sair
+Pede e-mail e senha da sua conta (Supabase Auth). A senha não é exibida nem gravada;
+o token fica só na memória enquanto o chat roda.
+
+Comandos: /modelo <id>  troca o modelo | /nova  começa outra conversa | /historico |
+          /conversas  lista as suas conversas | /sair
 """
 
 import argparse
+import getpass
 import json
 
 import httpx
+from supabase import create_client
+
+from config.settings import settings
 
 API = "http://127.0.0.1:8001"
 CINZA, NORMAL = "\033[90m", "\033[0m"
@@ -27,9 +35,22 @@ def eventos_sse(resposta: httpx.Response):
             nome, dados = None, []
 
 
-def enviar(cliente: httpx.Client, mensagem: str, conversa_id: str | None, modelo: str | None) -> str | None:
+class Sessao:
+    """Login no Supabase; o token é renovado automaticamente quando expira."""
+
+    def __init__(self):
+        self.supabase = create_client(settings.SUPABASE_URL, settings.SUPABASE_KEY)
+        email = input("E-mail: ").strip()
+        senha = getpass.getpass("Senha: ")
+        self.supabase.auth.sign_in_with_password({"email": email, "password": senha})
+
+    def cabecalhos(self) -> dict:
+        return {"Authorization": f"Bearer {self.supabase.auth.get_session().access_token}"}
+
+
+def enviar(cliente: httpx.Client, sessao: Sessao, mensagem: str, conversa_id: str | None, modelo: str | None) -> str | None:
     corpo = {"mensagem": mensagem, "conversa_id": conversa_id, "modelo": modelo}
-    with cliente.stream("POST", f"{API}/v2/chat", json=corpo, timeout=None) as resposta:
+    with cliente.stream("POST", f"{API}/v2/chat", json=corpo, headers=sessao.cabecalhos(), timeout=None) as resposta:
         if resposta.status_code != 200:
             resposta.read()
             print(f"Erro {resposta.status_code}: {resposta.text}")
@@ -57,9 +78,15 @@ def main() -> None:
     opcoes = args.parse_args()
     conversa_id, modelo = opcoes.conversa, opcoes.modelo
 
+    try:
+        sessao = Sessao()
+    except Exception as e:
+        print(f"Login falhou: {e}")
+        return
+
     with httpx.Client() as cliente:
-        padrao = cliente.get(f"{API}/v2/modelos").json()["padrao"]
-        print(f"Conectado a {API}. Modelo: {modelo or padrao}. Comandos: /modelo <id>, /nova, /historico, /sair\n")
+        padrao = cliente.get(f"{API}/v2/modelos", headers=sessao.cabecalhos()).json()["padrao"]
+        print(f"Conectado a {API}. Modelo: {modelo or padrao}. Comandos: /modelo <id>, /nova, /historico, /conversas, /sair\n")
         while True:
             try:
                 texto = input("Você: ").strip()
@@ -79,11 +106,15 @@ def main() -> None:
                 if not conversa_id:
                     print("Nenhuma conversa ainda.\n")
                     continue
-                for m in cliente.get(f"{API}/v2/conversas/{conversa_id}").json()["mensagens"]:
+                for m in cliente.get(f"{API}/v2/conversas/{conversa_id}", headers=sessao.cabecalhos()).json()["mensagens"]:
                     print(f"{m['papel']}: {m['conteudo'][:200]}")
                 print()
+            elif texto == "/conversas":
+                for c in cliente.get(f"{API}/v2/conversas", headers=sessao.cabecalhos()).json()["conversas"]:
+                    print(f"{c['conversa_id']}  {c['titulo']}")
+                print()
             else:
-                conversa_id = enviar(cliente, texto, conversa_id, modelo)
+                conversa_id = enviar(cliente, sessao, texto, conversa_id, modelo)
                 print(f"{CINZA}(conversa {conversa_id}){NORMAL}")
 
 

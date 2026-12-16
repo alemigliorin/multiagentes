@@ -133,7 +133,11 @@ As sessões são armazenadas na tabela `ai.sessions` e as aprovações de ferram
 
 ### API v2 (LangGraph) — protótipo
 
-Roda em `http://127.0.0.1:8001` (`uv run servidor_v2.py`). Sem autenticação até a Fase 2; nesta fase só o **Pesquisador** está ligado ao orquestrador.
+Roda em `http://127.0.0.1:8001` (`uv run servidor_v2.py`). Por enquanto só o **Pesquisador** está ligado ao orquestrador.
+
+Todas as rotas, menos `/health`, exigem `Authorization: Bearer <access_token do Supabase>`. Sem token ou com token inválido/expirado → `401`. Cada usuário só vê e apaga as próprias conversas (conversa de outro → `404`).
+
+**Limites por usuário:** uma resposta em andamento por vez e até 30 mensagens por minuto; acima disso → `429`. CORS liberado só para as origens de `CORS_ORIGINS`.
 
 **`POST /v2/chat`** — envia uma mensagem e recebe a resposta em streaming (Server-Sent Events).
 
@@ -141,7 +145,7 @@ Roda em `http://127.0.0.1:8001` (`uv run servidor_v2.py`). Sem autenticação at
 {"mensagem": "Qual a cotação do dólar?", "conversa_id": "opcional", "modelo": "opcional, ex: claude-sonnet-5-5"}
 ```
 
-Sem `conversa_id`, uma conversa nova é criada. Sem `modelo`, usa `ORCHESTRATOR_MODEL_ID`. Modelo fora da lista → `400`; mensagem vazia → `422`.
+Sem `conversa_id`, uma conversa nova é criada; o id aceita só letras, números, `-` e `_` (até 100). Sem `modelo`, usa `ORCHESTRATOR_MODEL_ID`. Modelo fora da lista → `400`; mensagem vazia ou id inválido → `422`.
 
 Eventos, na ordem em que podem chegar:
 
@@ -154,11 +158,15 @@ Eventos, na ordem em que podem chegar:
 | `erro` | `mensagem` | Falha durante a execução (encerra o stream) |
 | `fim` | `conversa_id` | Resposta completa |
 
-**`GET /v2/conversas/{conversa_id}`** — histórico (`papel`: `usuario`/`assistente`, `conteudo`). `404` se a conversa não existe.
+**`GET /v2/conversas`** — as conversas do usuário (`conversa_id`, `titulo`, `criada_em`, `atualizada_em`), da mais recente para a mais antiga, até 200. O título é o começo da primeira mensagem.
+
+**`GET /v2/conversas/{conversa_id}`** — histórico (`papel`: `usuario`/`assistente`, `conteudo`). `404` se a conversa não existe ou é de outro usuário.
+
+**`DELETE /v2/conversas/{conversa_id}`** — apaga a conversa e a memória dela. `204`, ou `404` se não existe ou é de outro usuário.
 
 **`GET /v2/modelos`** — modelo padrão e lista de modelos aceitos.
 
-**`GET /health`** — `{"status": "ok"}`.
+**`GET /health`** — `{"status": "ok"}` (público).
 
 ## Base de Conhecimento (RAG)
 
@@ -212,7 +220,9 @@ Autenticação baseada em Supabase Auth (JWT tokens).
 3. Frontend inclui o token no header `Authorization: Bearer <token>`
 4. Middleware do backend valida o token via SDK do Supabase
 
-> **Atenção:** A validação de token está temporariamente desativada no middleware (`auth_logging.py`). Apenas o logging de origin está ativo. Reativar antes de ir para produção com dados sensíveis.
+> **Atenção:** No backend Agno (porta 8000) a validação de token está desativada no middleware (`auth_logging.py`). Ele será desligado na migração e não deve voltar à produção. O backend v2 valida o token em todas as rotas (veja "API v2").
+
+**Cadastro fechado:** a tela de login não oferece mais cadastro, e o cadastro público deve ficar desligado no Supabase (Authentication → Sign In / Providers → "Allow new users to sign up"). Novos acessos são criados por convite no painel do Supabase (Authentication → Users → Invite user).
 
 ---
 

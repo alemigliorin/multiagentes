@@ -1,4 +1,4 @@
-"""API v2 (LangGraph). Protótipo da Fase 1: roda só em localhost, porta 8001, sem autenticação."""
+"""API v2 (LangGraph). Exige o token de login do Supabase em todas as rotas, menos /health."""
 
 import json
 import logging
@@ -7,13 +7,17 @@ from uuid import uuid4
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
 from sse_starlette import EventSourceResponse
 
+from api_v2.autenticacao import Usuario, VerificadorToken, usuario_atual
+from api_v2.limites import LimitadorUso, LimiteExcedido
+from config.cors import parse_allowed_origins
 from config.settings import settings
-from grafo.memoria import abrir_memoria
+from grafo.memoria import abrir_banco
 from grafo.modelos import MODELOS, ModeloInvalido, validar_modelo
 from grafo.orquestrador import Contexto, criar_orquestrador
 
@@ -21,27 +25,31 @@ load_dotenv()  # expõe ao LangChain variáveis do .env, como LANGSMITH_TRACING
 
 log = logging.getLogger(__name__)
 
-USUARIO_DEV = "dev"  # substituído pelo usuário do token do Supabase na Fase 2
+ID_CONVERSA = r"^[A-Za-z0-9_-]{1,100}$"
 
 
 class PedidoChat(BaseModel):
     mensagem: str = Field(min_length=1, max_length=20_000)
-    conversa_id: str | None = Field(default=None, max_length=100)
+    conversa_id: str | None = Field(default=None, pattern=ID_CONVERSA)
     modelo: str | None = None
 
 
+def thread_de(usuario: Usuario, conversa_id: str) -> dict:
+    """A memória de cada conversa é guardada sob o id do usuário: ninguém alcança a conversa de outro."""
+    return {"configurable": {"thread_id": f"{usuario.id}:{conversa_id}"}, "metadata": {"usuario_id": usuario.id}}
+
+
 def _evento(nome: str, **dados) -> dict:
-    return {"event": nome, "data": json.dumps(dados, ensure_ascii=False)}
+    return {"event": nome, "data": json.dumps(dados, ensure_ascii=False, default=str)}
 
 
-async def _eventos_chat(grafo, pedido: PedidoChat, conversa_id: str, modelo: str):
-    yield _evento("inicio", conversa_id=conversa_id, modelo=modelo)
-    config = {"configurable": {"thread_id": conversa_id}, "metadata": {"usuario_id": USUARIO_DEV}}
+async def _eventos_chat(grafo, limitador: LimitadorUso, usuario: Usuario, pedido: PedidoChat, conversa_id: str, modelo: str):
     try:
+        yield _evento("inicio", conversa_id=conversa_id, modelo=modelo)
         async for namespace, modo, dado in grafo.astream(
             {"messages": [HumanMessage(pedido.mensagem)]},
-            config,
-            context=Contexto(usuario_id=USUARIO_DEV, modelo=modelo),
+            thread_de(usuario, conversa_id),
+            context=Contexto(usuario_id=usuario.id, modelo=modelo),
             stream_mode=["messages", "custom"],
             subgraphs=True,
         ):
@@ -51,52 +59,83 @@ async def _eventos_chat(grafo, pedido: PedidoChat, conversa_id: str, modelo: str
             mensagem, meta = dado
             if namespace == () and meta.get("langgraph_node") == "model" and isinstance(mensagem, AIMessage) and mensagem.text:
                 yield _evento("texto", conteudo=mensagem.text)
+        yield _evento("fim", conversa_id=conversa_id)
     except Exception:
         log.exception("Erro na conversa %s", conversa_id)
         yield _evento("erro", mensagem="Ocorreu um erro ao processar a mensagem.")
-        return
-    yield _evento("fim", conversa_id=conversa_id)
+    finally:
+        limitador.finalizar(usuario.id)
 
 
-def criar_app(grafo=None) -> FastAPI:
+def criar_app(grafo=None, conversas=None, verificador: VerificadorToken | None = None, limitador: LimitadorUso | None = None) -> FastAPI:
     @asynccontextmanager
     async def ciclo_de_vida(app: FastAPI):
+        app.state.verificador = verificador or VerificadorToken(settings.SUPABASE_URL)
+        app.state.limitador = limitador or LimitadorUso()
         if grafo is not None:
-            app.state.grafo = grafo
+            app.state.grafo, app.state.conversas = grafo, conversas
             yield
             return
-        async with abrir_memoria(settings.SUPABASE_DB_URL) as memoria:
-            app.state.grafo = criar_orquestrador(checkpointer=memoria)
+        async with abrir_banco(settings.SUPABASE_DB_URL) as banco:
+            app.state.grafo = criar_orquestrador(checkpointer=banco.memoria)
+            app.state.conversas = banco.conversas
             yield
 
     app = FastAPI(title="Multiagentes v2 (LangGraph)", lifespan=ciclo_de_vida)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=parse_allowed_origins(settings.CORS_ORIGINS),
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
 
     @app.get("/health")
     async def saude():
         return {"status": "ok"}
 
     @app.get("/v2/modelos")
-    async def modelos():
+    async def modelos(usuario: Usuario = Depends(usuario_atual)):
         return {"padrao": settings.ORCHESTRATOR_MODEL_ID, "modelos": list(MODELOS)}
 
     @app.post("/v2/chat")
-    async def chat(pedido: PedidoChat, request: Request):
+    async def chat(pedido: PedidoChat, request: Request, usuario: Usuario = Depends(usuario_atual)):
         modelo = pedido.modelo or settings.ORCHESTRATOR_MODEL_ID
         try:
             validar_modelo(modelo)
         except ModeloInvalido as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
+        limitador: LimitadorUso = request.app.state.limitador
+        try:
+            limitador.iniciar(usuario.id)
+        except LimiteExcedido as e:
+            raise HTTPException(status_code=429, detail=str(e)) from e
         conversa_id = pedido.conversa_id or str(uuid4())
-        return EventSourceResponse(_eventos_chat(request.app.state.grafo, pedido, conversa_id, modelo))
+        try:
+            await request.app.state.conversas.registrar(usuario.id, conversa_id, pedido.mensagem)
+        except Exception:
+            limitador.finalizar(usuario.id)
+            raise
+        return EventSourceResponse(_eventos_chat(request.app.state.grafo, limitador, usuario, pedido, conversa_id, modelo))
+
+    @app.get("/v2/conversas")
+    async def listar_conversas(request: Request, usuario: Usuario = Depends(usuario_atual)):
+        return {"conversas": await request.app.state.conversas.listar(usuario.id)}
 
     @app.get("/v2/conversas/{conversa_id}")
-    async def conversa(conversa_id: str, request: Request):
-        estado = await request.app.state.grafo.aget_state({"configurable": {"thread_id": conversa_id}})
-        mensagens = estado.values.get("messages", []) if estado.values else []
-        if not mensagens:
+    async def conversa(conversa_id: str, request: Request, usuario: Usuario = Depends(usuario_atual)):
+        if not await request.app.state.conversas.existe(usuario.id, conversa_id):
             raise HTTPException(status_code=404, detail="Conversa não encontrada")
+        estado = await request.app.state.grafo.aget_state(thread_de(usuario, conversa_id))
+        mensagens = estado.values.get("messages", []) if estado.values else []
         historico = [{"papel": "usuario" if m.type == "human" else "assistente", "conteudo": m.text} for m in mensagens if m.type in ("human", "ai") and m.text]
         return {"conversa_id": conversa_id, "mensagens": historico}
+
+    @app.delete("/v2/conversas/{conversa_id}", status_code=204)
+    async def apagar_conversa(conversa_id: str, request: Request, usuario: Usuario = Depends(usuario_atual)):
+        if not await request.app.state.conversas.apagar(usuario.id, conversa_id):
+            raise HTTPException(status_code=404, detail="Conversa não encontrada")
+        await request.app.state.grafo.checkpointer.adelete_thread(f"{usuario.id}:{conversa_id}")
+        return Response(status_code=204)
 
     return app
 

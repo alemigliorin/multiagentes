@@ -1,17 +1,26 @@
-"""Memória das conversas (checkpointer do LangGraph) no Postgres do Supabase.
+"""Banco do backend v2 no Postgres do Supabase: memória das conversas (checkpointer) e registro de conversas.
 
-As tabelas ficam no schema `langgraph`, separadas das tabelas do Agno (schema `ai`).
+Tudo fica no schema `langgraph`, separado das tabelas do Agno (schema `ai`), com RLS ligado.
 """
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
+from api_v2.conversas import ConversasPostgres
+
 SCHEMA = "langgraph"
+
+
+@dataclass
+class Banco:
+    memoria: AsyncPostgresSaver
+    conversas: ConversasPostgres
 
 
 async def _usar_schema(conn: AsyncConnection) -> None:
@@ -19,7 +28,7 @@ async def _usar_schema(conn: AsyncConnection) -> None:
 
 
 @asynccontextmanager
-async def abrir_memoria(db_url: str) -> AsyncIterator[AsyncPostgresSaver]:
+async def abrir_banco(db_url: str) -> AsyncIterator[Banco]:
     async with await AsyncConnection.connect(db_url, autocommit=True) as conn:
         await conn.execute(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}")
 
@@ -34,4 +43,6 @@ async def abrir_memoria(db_url: str) -> AsyncIterator[AsyncPostgresSaver]:
     async with pool:
         memoria = AsyncPostgresSaver(pool)
         await memoria.setup()
-        yield memoria
+        conversas = ConversasPostgres(pool, SCHEMA)
+        await conversas.preparar()
+        yield Banco(memoria=memoria, conversas=conversas)

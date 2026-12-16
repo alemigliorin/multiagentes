@@ -1,11 +1,10 @@
 'use client'
 
 import { useState } from 'react'
-import { login, signup } from './actions'
+import { login } from './actions'
 import { Button } from '@/components/ui/button'
 
 export default function LoginPage() {
-  const [isLogin, setIsLogin] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
 
@@ -17,13 +16,8 @@ export default function LoginPage() {
     const formData = new FormData(e.currentTarget)
 
     try {
-      if (isLogin) {
-        const result = await login(formData)
-        if (result?.error) setError(result.error)
-      } else {
-        const result = await signup(formData)
-        if (result?.error) setError(result.error)
-      }
+      const result = await login(formData)
+      if (result?.error) setError(result.error)
     } catch (err) {
       // Re-throw redirect errors, catch others
       if (err instanceof Error && err.message === 'NEXT_REDIRECT') {
@@ -50,9 +44,7 @@ export default function LoginPage() {
             Migliorin-Labs
           </h1>
           <p className="mt-2 text-center text-sm text-muted-foreground">
-            {isLogin
-              ? 'Faça login para continuar sua experiência'
-              : 'Crie uma conta para começar a usar os Agentes'}
+            Faça login para continuar sua experiência
           </p>
         </div>
 
@@ -103,26 +95,15 @@ export default function LoginPage() {
             disabled={isLoading}
           >
             <span className="relative z-10">
-              {isLoading ? 'Carregando...' : isLogin ? 'Entrar' : 'Criar Conta'}
+              {isLoading ? 'Carregando...' : 'Entrar'}
             </span>
             <div className="absolute inset-0 h-full w-full -translate-x-full bg-gradient-to-r from-transparent via-white/20 to-transparent group-hover:animate-[shimmer_1.5s_infinite]" />
           </Button>
         </form>
 
-        <div className="mt-8 text-center">
-          <button
-            type="button"
-            onClick={() => {
-              setIsLogin(!isLogin)
-              setError(null)
-            }}
-            className="hover:text-brand/80 text-sm font-medium text-brand transition-colors"
-          >
-            {isLogin
-              ? 'Não possui uma conta? Crie uma aqui'
-              : 'Já tem uma conta? Faça login'}
-          </button>
-        </div>
+        <p className="mt-8 text-center text-sm text-muted-foreground">
+          Acesso somente por convite.
+        </p>
       </div>
     </div>
   )

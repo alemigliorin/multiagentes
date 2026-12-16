@@ -84,25 +84,31 @@ multiagentes/
 
 ## Backend v2 (LangGraph) — em migração
 
-O backend está migrando de Agno para LangGraph (decisão de 16/12/2026). Durante a migração os dois convivem: o backend Agno segue na porta 8000 e o v2 roda em paralelo na porta 8001, só em `127.0.0.1` e ainda sem autenticação (Fase 2).
+O backend está migrando de Agno para LangGraph (decisão de 16/12/2026). Durante a migração os dois convivem: o backend Agno segue na porta 8000 e o v2 roda em paralelo na porta 8001, só em `127.0.0.1`. Todas as rotas do v2, menos `/health`, exigem o token de login do Supabase.
 
 ```
 backend/
 ├── grafo/
 │   ├── modelos.py              # MODELOS aceitos (OpenAI/Anthropic) e obter_modelo(id)
-│   ├── memoria.py              # Checkpointer Postgres (schema `langgraph` no Supabase)
+│   ├── memoria.py              # Abre o banco: checkpointer + registro de conversas (schema `langgraph`)
 │   ├── prompts.py              # Lê os prompts de backend/prompts/
 │   ├── ferramentas/busca.py    # busca_rapida / busca_profunda (Tavily → DuckDuckGo)
 │   ├── especialistas/
 │   │   └── pesquisador.py      # Agente com as ferramentas de busca
 │   └── orquestrador.py         # Agente principal; especialistas entram como ferramentas
-└── servidor_v2.py              # FastAPI v2: /v2/chat (SSE), /v2/conversas/{id}, /v2/modelos
+├── api_v2/
+│   ├── autenticacao.py         # Valida o token do Supabase (ES256, chaves públicas via JWKS)
+│   ├── conversas.py            # Tabela langgraph.conversas: dono, título e datas
+│   └── limites.py              # 1 resposta por vez e 30 mensagens/min por usuário
+└── servidor_v2.py              # FastAPI v2: /v2/chat (SSE), /v2/conversas, /v2/modelos
 ```
 
 **Como funciona:**
 - Orquestrador e especialistas são agentes do LangChain 1.x (`create_agent`), compilados como grafos do LangGraph.
 - Cada especialista é exposto ao orquestrador como uma ferramenta assíncrona (`acionar_pesquisador`). O especialista é criado uma vez e reaproveitado; não guarda memória própria, recebe só a tarefa.
-- A memória da conversa é do orquestrador: o checkpointer grava o estado a cada passo, identificado pelo `thread_id` (= `conversa_id`). As tabelas ficam no schema `langgraph`, separadas das do Agno (`ai`).
+- A memória da conversa é do orquestrador: o checkpointer grava o estado a cada passo, identificado pelo `thread_id` = `<id do usuário>:<conversa_id>`. Como o id do usuário vem do token, um usuário nunca alcança a memória de outro, mesmo conhecendo o `conversa_id`.
+- As tabelas ficam no schema `langgraph`, separadas das do Agno (`ai`), com RLS ligado e sem políticas: só o dono das tabelas (o backend) acessa; a chave pública do navegador não.
+- **Autenticação:** o Supabase deste projeto assina os tokens com chave assimétrica (ES256). O backend baixa as chaves públicas do JWKS uma vez por hora e valida localmente assinatura, validade, emissor (o projeto) e público (`authenticated`), sem chamar o Supabase a cada pedido. Um logout só invalida o token quando ele expira (até 1 hora).
 - O modelo do orquestrador é escolhido por conversa: o `Contexto` da execução leva o id e o middleware `escolher_modelo` troca o modelo antes de cada chamada. Não há mais estado global de modelo.
 - A ferramenta de delegação emite eventos próprios (`delegacao_inicio` / `delegacao_fim`) pelo `stream_writer`, que o servidor repassa ao cliente.
 

@@ -1,0 +1,61 @@
+"""Validação local dos tokens de login do Supabase (assinatura assimétrica, chaves públicas via JWKS)."""
+
+import asyncio
+import logging
+from dataclasses import dataclass
+
+import jwt
+from fastapi import Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+log = logging.getLogger(__name__)
+
+ALGORITMOS = ["ES256", "RS256"]
+PUBLICO = "authenticated"
+
+
+@dataclass(frozen=True)
+class Usuario:
+    id: str
+    email: str | None = None
+
+
+class VerificadorToken:
+    """Confere assinatura, validade, emissor e público do token emitido pelo Supabase Auth."""
+
+    def __init__(self, supabase_url: str, cliente_jwks=None):
+        self.emissor = f"{supabase_url.rstrip('/')}/auth/v1"
+        self.cliente_jwks = cliente_jwks or jwt.PyJWKClient(f"{self.emissor}/.well-known/jwks.json", cache_keys=True, lifespan=3600)
+
+    def verificar(self, token: str) -> Usuario:
+        chave = self.cliente_jwks.get_signing_key_from_jwt(token).key
+        dados = jwt.decode(
+            token,
+            chave,
+            algorithms=ALGORITMOS,
+            audience=PUBLICO,
+            issuer=self.emissor,
+            options={"require": ["exp", "sub", "iss", "aud"]},
+        )
+        return Usuario(id=dados["sub"], email=dados.get("email"))
+
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+def _nao_autorizado(detalhe: str) -> HTTPException:
+    return HTTPException(status_code=401, detail=detalhe, headers={"WWW-Authenticate": "Bearer"})
+
+
+async def usuario_atual(request: Request, credenciais: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> Usuario:
+    if credenciais is None:
+        raise _nao_autorizado("Token de acesso ausente")
+    verificador: VerificadorToken = request.app.state.verificador
+    try:
+        return await asyncio.to_thread(verificador.verificar, credenciais.credentials)
+    except jwt.PyJWKClientConnectionError as e:
+        log.error("Não foi possível obter as chaves públicas do Supabase: %s", e)
+        raise HTTPException(status_code=503, detail="Serviço de autenticação indisponível") from e
+    except jwt.PyJWTError as e:
+        log.info("Token recusado: %s", e)
+        raise _nao_autorizado("Token inválido ou expirado") from e

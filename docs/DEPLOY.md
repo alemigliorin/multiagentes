@@ -108,8 +108,10 @@ O `start.bat`:
 ```bash
 cd backend
 uv run servidor_v2.py                     # API v2 em http://127.0.0.1:8001
-uv run python -m scripts.conversar_v2     # chat de terminal (outra aba)
+uv run python -m scripts.conversar_v2     # chat de terminal (outra aba); pede e-mail e senha da sua conta
 ```
+
+A API v2 exige login: o chat de terminal faz o login no Supabase Auth com a sua conta e envia o token. A senha não é exibida nem gravada.
 
 Na primeira subida o servidor cria o schema `langgraph` no Postgres do Supabase e as tabelas do checkpointer (idempotente). Usa a mesma `SUPABASE_DB_URL` do backend atual.
 
