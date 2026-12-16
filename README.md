@@ -8,6 +8,7 @@ Sistema de múltiplos agentes de IA especializados, orquestrados de forma inteli
 |--------|-----------|-------|
 | Backend (API) | Python, FastAPI, LangGraph | 8000 |
 | Frontend | Next.js 16, React 18, TypeScript | 3000 |
+| Portal de viagens ([`viagens/`](viagens/README.md)) | Site estático (HTML, JS), nginx | 80 (só em produção) |
 | Banco de Dados | Supabase (Auth, Postgres com pgvector, Storage) | — |
 
 ## Documentação

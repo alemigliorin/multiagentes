@@ -24,6 +24,7 @@ Use esta tabela para saber qual documento atualizar para cada tipo de mudança:
 | `api_v2/` — autenticação, limites, conversas | `docs/ARCHITECTURE.md` (Autenticação) e `docs/FUNCTIONALITIES.md` (API) |
 | `dados/` — tabelas, buckets, políticas | `docs/ARCHITECTURE.md` (Memória e dados, Mídia) |
 | `frontend/src/api`, `hooks`, `store.ts` | `docs/ARCHITECTURE.md` (Frontend) e `docs/FUNCTIONALITIES.md` (Frontend) |
+| `viagens/` — portal de viagens (site, schema, imagem) | `viagens/README.md`; se mudar o deploy, `docs/DEPLOY.md` |
 | `docker-compose*.yml` — novos serviços ou portas | `docs/DEPLOY.md` e `README.md` (tabela de portas) |
 | `.github/workflows/` — mudanças no CI/CD | `docs/DEPLOY.md` (seção CI/CD) e `docs/TESTING.md` (seção CI/CD) |
 | `tests/` — novos testes ou mudança de estratégia | `docs/TESTING.md` (tabela de cobertura) |

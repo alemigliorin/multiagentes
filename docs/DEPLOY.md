@@ -144,17 +144,18 @@ merge na main
   ├── CI do backend (ruff, bandit, pip-audit, pytest) ─┐
   └── CI do frontend (lint, tipos, build, audit, E2E) ─┤ se algum falhar, para aqui
                                                        ↓
-  imagens do backend e do frontend publicadas no GHCR, marcadas com o commit
+  imagens do backend, do frontend e do portal de viagens publicadas no GHCR, marcadas com o commit
                                                        ↓
   espera a aprovação no ambiente "produção" (um clique no GitHub)
                                                        ↓
   SSH na VPS: scripts/deploy.sh <commit> baixa as imagens e sobe os containers
                                                        ↓
-  confere que /health responde com a versão nova e que o site abre
+  confere que /health responde com a versão nova, que o site abre
+  e (se VIAGENS_URL estiver definida) que o portal de viagens responde com a versão nova
 ```
 
 - **Na VPS não há build:** ela só baixa as imagens prontas. O código vem nas imagens; da VPS só são usados o `docker-compose.prod.yml`, o `scripts/deploy.sh` e o `.env`.
-- **Voltar uma versão:** Actions → Deploy → Run workflow, com o commit completo (40 caracteres) de uma versão já publicada. Pula testes e build e sobe aquela versão.
+- **Voltar uma versão:** Actions → Deploy → Run workflow, com o commit completo (40 caracteres) de uma versão já publicada. Pula testes e build e sobe aquela versão. Só funciona para versões a partir da que trouxe o portal de viagens, porque as anteriores não têm a imagem dele.
 - **Em PRs** que mexem em Dockerfile, compose ou no próprio deploy, o workflow monta as imagens sem publicar, para pegar erro de build antes do merge.
 - **A versão no ar** aparece em `/health`: `{"status": "ok", "versao": "<commit>"}`.
 - **A chave SSH do GitHub só roda o deploy:** no `authorized_keys` da VPS ela tem `command="…/scripts/deploy.sh"`, então qualquer comando enviado vira só o argumento do script, e o script aceita apenas um commit de 40 caracteres.
@@ -164,9 +165,9 @@ merge na main
 | Onde | O quê |
 |------|-------|
 | GitHub, ambiente `produção` (Settings → Environments) | Secrets `VPS_HOST` (IP da VPS) e `VPS_SSH_KEY` (chave privada do deploy); revisor obrigatório: você |
-| GitHub, variáveis do repositório (Settings → Secrets and variables → Actions → Variables) | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (públicos: vão para o navegador), `VPS_HOST_KEY` (chave pública do servidor SSH). Opcionais: `VPS_USER` (padrão `root`) e `VPS_SSH_PORT` (padrão 22) |
+| GitHub, variáveis do repositório (Settings → Secrets and variables → Actions → Variables) | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (públicos: vão para o navegador), `VPS_HOST_KEY` (chave pública do servidor SSH). Opcionais: `VPS_USER` (padrão `root`), `VPS_SSH_PORT` (padrão 22) e `VIAGENS_URL` (`https://viagens.migliorinlabs.cloud`, para o deploy conferir o portal) |
 | VPS, `.env` na raiz do clone | Chaves das APIs e `SUPABASE_DB_URL` (modelo em `.env.example`). Nunca sai da VPS |
-| GHCR (Packages do GitHub) | Imagens `multiagentes-backend` e `multiagentes-frontend`, públicas (não contêm segredos) |
+| GHCR (Packages do GitHub) | Imagens `multiagentes-backend`, `multiagentes-frontend` e `multiagentes-viagens`, públicas (não contêm segredos) |
 
 ---
 
@@ -206,6 +207,15 @@ No `.env` da VPS, compare com o `.env.example`:
 - `https://api.migliorinlabs.cloud/health` mostra a versão.
 - `https://api.migliorinlabs.cloud/agents` dá 404, porque é a rota do Agno, que não existe mais.
 - O login em `https://multiagentes.migliorinlabs.cloud` funciona e uma conversa responde.
+
+### Portal de viagens (uma vez)
+
+O portal sobe junto com o resto, no container `multiagentes-viagens-1` (porta 80, rede `nginx-proxy`). Para ele ter endereço:
+
+1. **DNS** (Hostinger → Domínios → `migliorinlabs.cloud` → DNS): registro `A`, nome `viagens`, apontando para o IP da VPS.
+2. **Nginx Proxy Manager** → Proxy Hosts → Add: domínio `viagens.migliorinlabs.cloud`, esquema `http`, host `multiagentes-viagens-1`, porta `80`; na aba SSL, peça o certificado do Let's Encrypt e marque Force SSL e HTTP/2.
+3. **GitHub:** a imagem `multiagentes-viagens` nasce privada: torne-a pública como as outras (passo 3 acima) antes de aprovar o primeiro deploy que a inclui. Depois, crie a variável `VIAGENS_URL` = `https://viagens.migliorinlabs.cloud`.
+4. **Supabase:** o schema `viagens` precisa estar em Project Settings → Data API → Exposed schemas (só ele; o `langgraph` não deve ser exposto).
 
 ### Novo servidor
 
@@ -323,5 +333,6 @@ curl https://api.migliorinlabs.cloud/health
 | `docker-compose.prod.yml` | Produção: imagens do GHCR na versão `VERSAO`, com healthchecks |
 | `frontend/Dockerfile` | Multi-stage build do Next.js |
 | `backend/Dockerfile` | Build do FastAPI com uv |
+| `viagens/Dockerfile`, `viagens/nginx.conf` | Portal de viagens: site estático no nginx, com cabeçalhos de segurança |
 | `.github/workflows/` | CI (backend e frontend) e deploy contínuo (`deploy.yml`) |
 | `scripts/deploy.sh` | Roda na VPS: baixa e sobe uma versão |

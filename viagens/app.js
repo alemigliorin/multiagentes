@@ -1,0 +1,494 @@
+import { CONFIG } from './config.js';
+
+// ---------- utilidades ----------
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => crypto.randomUUID();
+const hoje = () => { const t = new Date(); t.setHours(0, 0, 0, 0); return t; };
+const dt = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const iso = (x) => x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+const ddmm = (s) => (s ? dt(s).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : '');
+const dataLonga = (s) => (s ? dt(s).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+const semana = (s) => dt(s).toLocaleDateString('pt-BR', { weekday: 'long' });
+const diasAte = (s) => Math.round((dt(s) - hoje()) / 864e5);
+const brl = (n) => (n == null || n === '' ? '—' : Number(n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }));
+const porOrdem = (a, b) => (a.ordem ?? 0) - (b.ordem ?? 0);
+const proxOrdem = (lista) => lista.reduce((m, r) => Math.max(m, r.ordem ?? 0), 0) + 1;
+const TABELAS = ['tarefas', 'custos', 'reservas', 'dias', 'atividades', 'fotos'];
+const SITUACOES = ['a reservar', 'reservado', 'pago', 'cancelado'];
+
+function aviso(txt) {
+  const a = $('#aviso'); a.textContent = txt; a.classList.add('on');
+  clearTimeout(aviso.t); aviso.t = setTimeout(() => a.classList.remove('on'), 2600);
+}
+
+// ---------- camada de dados ----------
+async function criarApi() {
+  if (CONFIG.supabaseUrl && CONFIG.supabaseKey) {
+    // supabase-js vem junto com o site (vendor/supabase.js, copiado do npm no build da imagem), sem CDN de terceiros
+    await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'vendor/supabase.js'; sc.onload = res; sc.onerror = rej; document.head.append(sc); });
+    // Mesmo projeto Supabase do Multiagentes; as tabelas do portal ficam no schema "viagens"
+    const sb = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, { db: { schema: 'viagens' } });
+    const ok = ({ data, error }) => { if (error) throw error; return data; };
+    const temAcesso = (s) => (s?.user?.app_metadata?.apps || []).includes('viagens');
+    return {
+      modo: 'nuvem',
+      aoMudarSessao: (f) => sb.auth.onAuthStateChange((ev) => f(ev)),
+      async sessao() { return (await sb.auth.getSession()).data.session; },
+      async entrar(email, senha) { ok(await sb.auth.signInWithPassword({ email, password: senha })); },
+      async trocarSenha(senha) { ok(await sb.auth.updateUser({ password: senha })); },
+      async sair() { await sb.auth.signOut(); },
+      async eu() {
+        let s = await this.sessao(); if (!s) return null;
+        // A permissão vai dentro do token: um token emitido antes de ela ser dada ainda não a traz
+        if (!temAcesso(s)) s = (await sb.auth.refreshSession()).data.session || s;
+        if (!temAcesso(s)) return { email: s.user.email, nome: null, acesso: false };
+        const m = ok(await sb.from('membros').select('nome').eq('email', s.user.email.toLowerCase()).maybeSingle());
+        return { email: s.user.email, nome: m?.nome || null, acesso: true };
+      },
+      async listar(t, filtro = {}) {
+        let q = sb.from(t).select('*');
+        for (const [k, v] of Object.entries(filtro)) q = q.eq(k, v);
+        return ok(await q);
+      },
+      async salvar(t, row) { ok(await sb.from(t).upsert(row)); },
+      async salvarVarios(t, rows) { if (rows.length) ok(await sb.from(t).upsert(rows)); },
+      async apagar(t, id) { ok(await sb.from(t).delete().eq('id', id)); },
+      async enviarFoto(blob) {
+        const p = uid() + '.jpg';
+        ok(await sb.storage.from('viagens-fotos').upload(p, blob, { contentType: 'image/jpeg' }));
+        return sb.storage.from('viagens-fotos').getPublicUrl(p).data.publicUrl;
+      },
+      ouvir(cb) {
+        const ch = sb.channel('familia');
+        for (const t of ['viagens', ...TABELAS]) ch.on('postgres_changes', { event: '*', schema: 'viagens', table: t }, cb);
+        ch.subscribe();
+        return () => sb.removeChannel(ch);
+      },
+    };
+  }
+  // Modo demonstração: tudo fica no localStorage deste navegador.
+  const CH = 'viagens-demo';
+  const ler = () => JSON.parse(localStorage.getItem(CH) || '{}');
+  const gravar = (d) => localStorage.setItem(CH, JSON.stringify(d));
+  const upsert = (d, t, row) => { const a = d[t] || (d[t] = []); const i = a.findIndex((r) => r.id === row.id); if (i >= 0) a[i] = { ...a[i], ...row }; else a.push(row); };
+  return {
+    modo: 'demo',
+    aoMudarSessao() {},
+    async sessao() { return { demo: true }; },
+    async eu() { return { email: 'demo', nome: 'Você', acesso: true }; },
+    async sair() {},
+    async listar(t, f = {}) { return (ler()[t] || []).filter((r) => Object.entries(f).every(([k, v]) => r[k] === v)); },
+    async salvar(t, row) { const d = ler(); upsert(d, t, row); gravar(d); },
+    async salvarVarios(t, rows) { const d = ler(); rows.forEach((r) => upsert(d, t, r)); gravar(d); },
+    async apagar(t, id) {
+      const d = ler(); d[t] = (d[t] || []).filter((r) => r.id !== id);
+      if (t === 'viagens') for (const x of TABELAS) d[x] = (d[x] || []).filter((r) => r.viagem_id !== id);
+      if (t === 'dias') for (const x of ['atividades', 'fotos']) d[x] = (d[x] || []).filter((r) => r.dia_id !== id);
+      gravar(d);
+    },
+    enviarFoto: (blob) => new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); }),
+    ouvir(cb) { const f = (e) => { if (e.key === CH) cb(); }; addEventListener('storage', f); return () => removeEventListener('storage', f); },
+  };
+}
+
+// Reduz a foto no próprio aparelho antes de enviar (até 1400 px, JPEG).
+async function reduzir(arquivo) {
+  const url = URL.createObjectURL(arquivo);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const k = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.82));
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// ---------- formulário genérico ----------
+const CAMPOS = {
+  viagens: [['nome', 'Nome da viagem', 'text', 1], ['destino', 'Destino', 'text'], ['inicio', 'Ida', 'date', 1], ['fim', 'Volta', 'date', 1], ['resumo', 'Resumo (quem vai, base, ideia geral)', 'textarea'], ['capa', 'Foto de capa (endereço da imagem)', 'text']],
+  tarefas: [['titulo', 'Tarefa', 'text', 1], ['grupo', 'Grupo', 'text', 0, 'grupos'], ['prazo', 'Prazo', 'date'], ['nota', 'Observação', 'textarea']],
+  custos: [['item', 'Item', 'text', 1], ['minimo', 'Previsto, mínimo (R$)', 'number'], ['maximo', 'Previsto, máximo (R$)', 'number'], ['pago', 'Já pago (R$)', 'number'], ['estimado', 'O valor ainda é estimativa', 'checkbox']],
+  reservas: [['titulo', 'O quê', 'text', 1], ['tipo', 'Tipo', 'select', 0, ['Voo', 'Hospedagem', 'Transporte', 'Passeio', 'Seguro', 'Outro']], ['situacao', 'Situação', 'select', 0, SITUACOES], ['data', 'Data', 'date'], ['hora', 'Horário', 'text'], ['codigo', 'Código ou localizador', 'text'], ['contato', 'Contato', 'text'], ['link', 'Link (voucher, anúncio, site)', 'url'], ['nota', 'Observação', 'textarea']],
+  dias: [['data', 'Data', 'date', 1], ['titulo', 'Título do dia', 'text', 1], ['local', 'Cidade', 'text'], ['dica', 'Dica do dia', 'textarea']],
+  atividades: [['hora', 'Horário', 'text'], ['texto', 'Atividade', 'textarea', 1], ['destaque', 'Destacar no roteiro', 'checkbox']],
+  fotos: [['arquivo', 'Foto do celular ou do computador', 'file'], ['url', 'ou endereço da imagem', 'text'], ['legenda', 'Legenda', 'text'], ['credito', 'Crédito', 'text'], ['credito_url', 'Link do crédito', 'url']],
+};
+
+function campo([k, rot, tipo, req, op], v, listas) {
+  const r = req ? ' required' : '';
+  if (tipo === 'checkbox') return `<label class="chk"><input type="checkbox" name="${k}"${v ? ' checked' : ''}> ${esc(rot)}</label>`;
+  if (tipo === 'select') return `<label>${esc(rot)}<select name="${k}">${op.map((o) => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
+  if (tipo === 'textarea') return `<label>${esc(rot)}<textarea name="${k}"${r}>${esc(v)}</textarea></label>`;
+  if (tipo === 'file') return `<label>${esc(rot)}<input type="file" name="${k}" accept="image/*"></label>`;
+  const lista = typeof op === 'string' && listas[op] ? ` list="dl-${k}"` : '';
+  const dl = lista ? `<datalist id="dl-${k}">${listas[op].map((o) => `<option value="${esc(o)}">`).join('')}</datalist>` : '';
+  const extra = tipo === 'number' ? ' inputmode="decimal" step="any" min="0"' : '';
+  return `<label>${esc(rot)}<input type="${tipo}" name="${k}" value="${esc(v)}"${r}${lista}${extra}>${dl}</label>`;
+}
+
+function editar(tabela, row, { titulo, novo = false, listas = {} } = {}) {
+  return new Promise((resolve) => {
+    const dlg = $('#dlg'); const f = $('form', dlg);
+    f.innerHTML = `<h2>${esc(titulo)}</h2>` + CAMPOS[tabela].map((c) => campo(c, row[c[0]], listas)).join('') +
+      `<div class="acoes">${novo ? '' : '<button type="button" class="perigo" data-apagar>Apagar</button>'}<span></span><button value="cancelar" formnovalidate>Cancelar</button><button value="ok" class="pri">Salvar</button></div>`;
+    let dados = null;
+    f.onsubmit = (e) => {
+      if (e.submitter?.value !== 'ok') return;
+      dados = {};
+      for (const [k, , tipo] of CAMPOS[tabela]) {
+        const el = f.elements[k];
+        if (tipo === 'checkbox') dados[k] = el.checked;
+        else if (tipo === 'file') dados[k] = el.files[0] || null;
+        else if (tipo === 'number') dados[k] = el.value === '' ? null : Number(el.value);
+        else dados[k] = el.value.trim() || null;
+      }
+    };
+    const ap = $('[data-apagar]', f);
+    if (ap) ap.onclick = () => { if (confirm('Apagar este item? Não dá para desfazer.')) dlg.close('apagar'); };
+    dlg.onclose = () => resolve(dlg.returnValue === 'ok' && dados ? { acao: 'salvar', dados } : { acao: dlg.returnValue === 'apagar' ? 'apagar' : 'nada' });
+    dlg.returnValue = '';
+    dlg.showModal();
+    const primeiro = f.querySelector('input:not([type=checkbox]):not([type=file]),textarea');
+    if (primeiro && novo) primeiro.focus();
+  });
+}
+
+// ---------- estado e roteamento ----------
+let api, eu = null, pararOuvir = null;
+const S = { viagens: [], tarefasTodas: [], atual: null };
+const app = $('#app');
+
+async function salvar(t, row) {
+  try { await api.salvar(t, row); return true; } catch (e) { aviso('Não foi possível salvar: ' + e.message); return false; }
+}
+async function apagar(t, id) {
+  try { await api.apagar(t, id); return true; } catch (e) { aviso('Não foi possível apagar: ' + e.message); return false; }
+}
+
+function rota() {
+  const h = location.hash;
+  const m = h.match(/^#\/v\/([\w-]+)(?:\/(\w+))?/);
+  return m ? { viagem: m[1], aba: m[2] || 'preparativos' } : { viagem: null };
+}
+
+async function render() {
+  if (!eu) return telaLogin();
+  if (!eu.acesso) return telaSemAcesso();
+  const r = rota();
+  if (r.viagem) return telaViagem(r.viagem, r.aba);
+  return telaInicio();
+}
+
+function cabecalho() {
+  $('#quem').innerHTML = eu ? `<span>${esc(eu.nome || eu.email)}</span>${api.modo === 'nuvem' ? `${eu.acesso ? '<button id="senha">Senha</button>' : ''}<button id="sair">Sair</button>` : ''}` : '';
+  const b = $('#sair'); if (b) b.onclick = async () => { await api.sair(); eu = null; location.hash = '#/'; render(); };
+  const sn = $('#senha'); if (sn) sn.onclick = trocarSenha;
+  const faixa = $('.demo');
+  if (api.modo === 'demo' && !faixa) $('.topo').insertAdjacentHTML('afterend', '<div class="demo">Modo demonstração: os dados ficam só neste navegador. Configure o Supabase em config.js para compartilhar.</div>');
+}
+
+// ---------- login ----------
+function telaLogin() {
+  cabecalho();
+  app.innerHTML = `<form class="login" id="f1"><h1>Entrar</h1><p>Use o mesmo e-mail e senha do Multiagentes.</p>
+    <label>E-mail<input type="email" name="email" required autocomplete="username" inputmode="email"></label>
+    <label>Senha<input type="password" name="senha" required autocomplete="current-password"></label>
+    <button class="pri">Entrar</button></form>`;
+  $('#f1').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('button', e.target); btn.disabled = true;
+    try { await api.entrar(e.target.email.value.trim().toLowerCase(), e.target.senha.value); eu = await api.eu(); render(); }
+    catch (err) { btn.disabled = false; aviso(/invalid login credentials/i.test(err.message) ? 'E-mail ou senha incorretos.' : 'Não foi possível entrar: ' + err.message); }
+  };
+}
+function telaSemAcesso() {
+  cabecalho();
+  app.innerHTML = `<div class="login"><h1>Sem acesso</h1><p>A conta ${esc(eu.email)} entrou, mas ainda não tem acesso ao portal de viagens. Peça para liberar (permissão "viagens" no Supabase) e entre de novo.</p></div>`;
+}
+async function trocarSenha() {
+  const dlg = $('#dlg'), f = $('form', dlg);
+  f.innerHTML = `<h2>Trocar senha</h2><p>A senha é a mesma do Multiagentes: trocar aqui troca lá também.</p>
+    <label>Nova senha<input type="password" name="senha" required minlength="8" autocomplete="new-password"></label>
+    <label>Repita a nova senha<input type="password" name="conf" required minlength="8" autocomplete="new-password"></label>
+    <div class="acoes"><span></span><button value="cancelar" formnovalidate>Cancelar</button><button value="ok" class="pri">Salvar</button></div>`;
+  let senha = null;
+  f.onsubmit = (e) => { if (e.submitter?.value === 'ok') senha = [f.senha.value, f.conf.value]; };
+  dlg.returnValue = '';
+  const ok = await new Promise((res) => { dlg.onclose = () => res(dlg.returnValue === 'ok' && senha); dlg.showModal(); });
+  f.innerHTML = '';
+  if (!ok) return;
+  if (senha[0] !== senha[1]) return aviso('As duas senhas não são iguais.');
+  try { await api.trocarSenha(senha[0]); aviso('Senha trocada.'); }
+  catch (err) { aviso('Não foi possível trocar: ' + err.message); }
+}
+
+// ---------- início ----------
+function situacaoViagem(v) {
+  if (!v.inicio) return '';
+  const a = diasAte(v.inicio), b = v.fim ? diasAte(v.fim) : a;
+  if (a > 1) return `faltam ${a} dias`;
+  if (a === 1) return 'é amanhã';
+  if (b >= 0) return 'em andamento';
+  return 'realizada';
+}
+
+async function telaInicio() {
+  cabecalho();
+  [S.viagens, S.tarefasTodas] = await Promise.all([api.listar('viagens'), api.listar('tarefas')]);
+  const h = iso(hoje());
+  const futuras = S.viagens.filter((v) => !v.fim || v.fim >= h).sort((a, b) => (a.inicio || '').localeCompare(b.inicio || ''));
+  const passadas = S.viagens.filter((v) => v.fim && v.fim < h).sort((a, b) => b.inicio.localeCompare(a.inicio));
+  const card = (v) => {
+    const ts = S.tarefasTodas.filter((t) => t.viagem_id === v.id); const f = ts.filter((t) => t.feito).length;
+    const pct = ts.length ? Math.round((f / ts.length) * 100) : 0;
+    return `<a class="card" href="#/v/${v.id}"><div class="img" style="${v.capa ? `background-image:url('${esc(v.capa)}')` : ''}"></div><div class="tx"><h3>${esc(v.nome)}</h3>
+      <p>${esc(v.destino || '')}${v.destino ? ' · ' : ''}${esc(dataLonga(v.inicio))}${v.fim ? ' a ' + esc(dataLonga(v.fim)) : ''}</p><p><b>${esc(situacaoViagem(v))}</b>${ts.length ? ` · ${f} de ${ts.length} tarefas` : ''}</p>
+      ${ts.length ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ''}</div></a>`;
+  };
+  app.innerHTML = `<div class="wrap"><div class="cab"><h1>Nossas viagens</h1><div class="acoes"><button class="pri" id="nova">Nova viagem</button><label class="btn">Importar<input type="file" id="imp" accept="application/json,.json" hidden></label></div></div>
+    ${futuras.length ? `<p class="secao">Próximas</p><div class="cards">${futuras.map(card).join('')}</div>` : '<div class="vazio">Nenhuma viagem planejada ainda. Comece em "Nova viagem".</div>'}
+    ${passadas.length ? `<p class="secao">Já fizemos</p><div class="cards">${passadas.map(card).join('')}</div>` : ''}<p style="height:40px"></p></div>`;
+  $('#nova').onclick = async () => {
+    const r = await editar('viagens', {}, { titulo: 'Nova viagem', novo: true });
+    if (r.acao !== 'salvar') return;
+    const v = { id: uid(), ...r.dados };
+    if (await salvar('viagens', v)) location.hash = `#/v/${v.id}`;
+  };
+  $('#imp').onchange = async (e) => {
+    const arq = e.target.files[0]; if (!arq) return;
+    try { const id = await importar(JSON.parse(await arq.text())); aviso('Viagem importada.'); location.hash = `#/v/${id}`; }
+    catch (err) { aviso('Não foi possível importar: ' + err.message); }
+  };
+}
+
+// Importa um arquivo exportado (ou preparado), gerando ids novos.
+async function importar(j) {
+  if (!j.viagem?.nome) throw new Error('arquivo sem viagem');
+  const vid = uid(); const mapa = {};
+  const limpa = (r) => { const x = { ...r }; delete x.criado_em; return x; };
+  await api.salvar('viagens', { ...limpa(j.viagem), id: vid });
+  const dias = (j.dias || []).map((d) => { const n = uid(); mapa[d.id] = n; return { ...limpa(d), id: n, viagem_id: vid }; });
+  await api.salvarVarios('dias', dias);
+  for (const t of ['tarefas', 'custos', 'reservas', 'atividades', 'fotos']) {
+    const rows = (j[t] || []).map((r) => ({ ...limpa(r), id: uid(), viagem_id: vid, ...(r.dia_id ? { dia_id: mapa[r.dia_id] } : {}) }));
+    await api.salvarVarios(t, rows);
+  }
+  return vid;
+}
+
+// ---------- viagem ----------
+async function carregarViagem(id) {
+  const [vs, ...resto] = await Promise.all([api.listar('viagens', { id }), ...TABELAS.map((t) => api.listar(t, { viagem_id: id }))]);
+  if (!vs.length) return null;
+  const d = { viagem: vs[0] }; TABELAS.forEach((t, i) => (d[t] = resto[i]));
+  return d;
+}
+
+async function telaViagem(id, aba) {
+  cabecalho();
+  if (S.atual?.viagem.id !== id) {
+    app.innerHTML = '<p class="carregando">Carregando…</p>';
+    S.atual = await carregarViagem(id);
+  }
+  const D = S.atual;
+  if (!D) { app.innerHTML = '<div class="wrap"><div class="cab"><h1>Viagem não encontrada</h1></div><a class="btn" href="#/">Voltar</a></div>'; return; }
+  const v = D.viagem;
+  const a = v.inicio ? diasAte(v.inicio) : null;
+  const cont = a == null ? '' : a > 0 ? `<b>${a}</b><span>${a === 1 ? 'dia' : 'dias'} para o embarque</span>` : situacaoViagem(v) === 'em andamento' ? '<b>Boa</b><span>viagem</span>' : '<span>Viagem realizada</span>';
+  const ABAS = [['preparativos', 'Preparativos'], ['custos', 'Custos'], ['reservas', 'Reservas'], ['roteiro', 'Roteiro']];
+  app.innerHTML = `<section class="hero" style="${v.capa ? `background-image:url('${esc(v.capa)}')` : ''}"><div class="wrap">
+      <h1>${esc(v.nome)}</h1><p>${esc(v.destino || '')}${v.destino ? ' · ' : ''}${esc(dataLonga(v.inicio))}${v.fim ? ' a ' + esc(dataLonga(v.fim)) : ''}</p>
+      ${v.resumo ? `<p>${esc(v.resumo)}</p>` : ''}<div class="cont">${cont}</div>
+      <div class="acoes"><button id="ed-v">Editar viagem</button><button id="exp">Exportar</button></div></div></section>
+    <nav class="abas" aria-label="Seções"><div class="wrap">${ABAS.map(([k, n]) => `<a href="#/v/${id}/${k}"${k === aba ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</div></nav>
+    <div class="wrap corpo" id="corpo"></div>`;
+  $('#ed-v').onclick = async () => {
+    const r = await editar('viagens', v, { titulo: 'Editar viagem' });
+    if (r.acao === 'salvar' && (await salvar('viagens', { ...v, ...r.dados }))) recarregar();
+    if (r.acao === 'apagar' && confirm(`Apagar a viagem "${v.nome}" inteira, com tarefas, custos, reservas e roteiro?`) && (await apagar('viagens', v.id))) { S.atual = null; location.hash = '#/'; }
+  };
+  $('#exp').onclick = () => {
+    const out = { versao: 1, viagem: v }; TABELAS.forEach((t) => (out[t] = D[t]));
+    const b = new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' });
+    const l = document.createElement('a'); l.href = URL.createObjectURL(b);
+    l.download = 'viagem-' + v.nome.toLowerCase().normalize('NFD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '') + '.json';
+    l.click(); setTimeout(() => URL.revokeObjectURL(l.href), 2000);
+  };
+  ({ preparativos: abaPreparativos, custos: abaCustos, reservas: abaReservas, roteiro: abaRoteiro }[aba] || abaPreparativos)(D);
+}
+
+async function recarregar() {
+  if (!S.atual) return;
+  const id = S.atual.viagem.id;
+  const novo = await carregarViagem(id);
+  if (S.atual?.viagem.id !== id) return;
+  S.atual = novo;
+  const r = rota(); if (r.viagem === id) telaViagem(id, r.aba);
+}
+
+// Preparativos
+function classePrazo(t) {
+  if (t.feito || !t.prazo) return '';
+  const n = diasAte(t.prazo); return n < 0 ? 'atraso' : n <= 7 ? 'logo' : '';
+}
+function abaPreparativos(D) {
+  const ts = [...D.tarefas].sort(porOrdem);
+  const grupos = [...new Set(ts.map((t) => t.grupo || 'Geral'))];
+  const feitas = ts.filter((t) => t.feito).length; const pct = ts.length ? Math.round((feitas / ts.length) * 100) : 0;
+  const abertas = ts.filter((t) => !t.feito && t.prazo).sort((a, b) => a.prazo.localeCompare(b.prazo));
+  const atras = abertas.filter((t) => diasAte(t.prazo) < 0).length;
+  const semana7 = abertas.filter((t) => diasAte(t.prazo) <= 7).length;
+  const linha = (t) => {
+    const c = classePrazo(t);
+    const nota = [t.nota, t.feito ? `feito${t.feito_por ? ' por ' + t.feito_por : ''}${t.feito_em ? ' em ' + ddmm(t.feito_em) : ''}` : ''].filter(Boolean).join(' · ');
+    return `<div class="tarefa${t.feito ? ' feita' : ''}" data-id="${t.id}"><input type="checkbox" id="t-${t.id}"${t.feito ? ' checked' : ''}><label for="t-${t.id}">${esc(t.titulo)}</label>
+      <span class="prazo ${c}">${t.prazo ? (c === 'atraso' ? 'atrasado · ' : '') + 'até ' + ddmm(t.prazo) : ''}</span><button class="ic" data-ed aria-label="Editar tarefa">✎</button>${nota ? `<small>${esc(nota)}</small>` : ''}</div>`;
+  };
+  $('#corpo').innerHTML = `<div class="prog"><div class="big">${pct}%</div><span>${feitas} de ${ts.length} tarefas concluídas</span><div class="bar"><div style="width:${pct}%"></div></div></div>
+    ${abertas.length ? `<div class="prox">Próximo prazo: ${esc(abertas[0].titulo)} · até ${ddmm(abertas[0].prazo)}<small>${atras ? atras + ' atrasada(s) · ' : ''}${semana7} vencem nos próximos 7 dias</small></div>` : ts.length && feitas === ts.length ? '<div class="prox">Tudo pronto. Boa viagem!</div>' : ''}
+    <div class="grupos">${grupos.map((g) => `<div class="grp"><h3>${esc(g)}</h3>${ts.filter((t) => (t.grupo || 'Geral') === g).map(linha).join('')}</div>`).join('')}</div>
+    <button class="pri add" id="nt">Nova tarefa</button>`;
+  $('#corpo').onchange = async (e) => {
+    const box = e.target.closest('.tarefa input'); if (!box) return;
+    const t = D.tarefas.find((x) => x.id === box.closest('.tarefa').dataset.id);
+    const novo = { ...t, feito: box.checked, feito_em: box.checked ? iso(hoje()) : null, feito_por: box.checked ? eu.nome || eu.email : null };
+    Object.assign(t, novo); abaPreparativos(D);
+    if (await salvar('tarefas', novo)) aviso(box.checked ? 'Marcado como feito.' : 'Desmarcado.'); else recarregar();
+  };
+  $('#corpo').onclick = async (e) => {
+    const listas = { grupos };
+    if (e.target.closest('#nt')) {
+      const r = await editar('tarefas', {}, { titulo: 'Nova tarefa', novo: true, listas });
+      if (r.acao === 'salvar' && (await salvar('tarefas', { id: uid(), viagem_id: D.viagem.id, feito: false, ordem: proxOrdem(ts), ...r.dados }))) recarregar();
+      return;
+    }
+    const b = e.target.closest('[data-ed]'); if (!b) return;
+    const t = D.tarefas.find((x) => x.id === b.closest('.tarefa').dataset.id);
+    const r = await editar('tarefas', t, { titulo: 'Editar tarefa', listas });
+    if (r.acao === 'salvar' && (await salvar('tarefas', { ...t, ...r.dados }))) recarregar();
+    if (r.acao === 'apagar' && (await apagar('tarefas', t.id))) recarregar();
+  };
+}
+
+// Custos
+function abaCustos(D) {
+  const cs = [...D.custos].sort(porOrdem);
+  const soma = (k) => cs.reduce((s, c) => s + (Number(c[k] ?? (k === 'maximo' ? c.minimo : 0)) || 0), 0);
+  const min = soma('minimo'), max = soma('maximo'), pago = soma('pago');
+  const faixa = (c) => (c.minimo == null && c.maximo == null ? '—' : c.maximo == null || c.maximo === c.minimo ? brl(c.minimo ?? c.maximo) : `${brl(c.minimo)} a ${Number(c.maximo).toLocaleString('pt-BR')}`);
+  $('#corpo').innerHTML = `<div class="totais"><div><b>${brl(min)}${max !== min ? ' a ' + brl(max) : ''}</b><span>previsto no total</span></div><div><b>${brl(pago)}</b><span>já pago</span></div>
+    <div><b>${brl(Math.max(0, max - pago))}</b><span>falta pagar, no pior caso</span></div><div><b>${cs.filter((c) => c.estimado).length}</b><span>itens ainda estimados</span></div></div>
+    <div class="custos">${cs.map((c) => { const teto = Number(c.maximo ?? c.minimo) || 0; const p = teto ? Math.min(100, ((Number(c.pago) || 0) / teto) * 100) : 0;
+      return `<div class="custo" data-id="${c.id}"><span>${esc(c.item)}${c.estimado ? '<span class="tag">estimativa</span>' : ''}</span><span class="v">${faixa(c)}<small>pago ${brl(c.pago ?? 0)}</small></span><button class="ic" data-ed aria-label="Editar custo">✎</button><div class="trilho"><div style="width:${p}%"></div></div></div>`; }).join('')}</div>
+    <button class="pri add" id="nc">Novo custo</button>`;
+  $('#corpo').onchange = null;
+  $('#corpo').onclick = async (e) => {
+    if (e.target.closest('#nc')) {
+      const r = await editar('custos', { estimado: true }, { titulo: 'Novo custo', novo: true });
+      if (r.acao === 'salvar' && (await salvar('custos', { id: uid(), viagem_id: D.viagem.id, ordem: proxOrdem(cs), ...r.dados }))) recarregar();
+      return;
+    }
+    const b = e.target.closest('[data-ed]'); if (!b) return;
+    const c = D.custos.find((x) => x.id === b.closest('.custo').dataset.id);
+    const r = await editar('custos', c, { titulo: 'Editar custo' });
+    if (r.acao === 'salvar' && (await salvar('custos', { ...c, ...r.dados }))) recarregar();
+    if (r.acao === 'apagar' && (await apagar('custos', c.id))) recarregar();
+  };
+}
+
+// Reservas
+function abaReservas(D) {
+  const peso = (r) => SITUACOES.indexOf(r.situacao);
+  const rs = [...D.reservas].sort((a, b) => peso(a) - peso(b) || (a.data || '9').localeCompare(b.data || '9') || porOrdem(a, b));
+  const linha = (rot, v) => (v ? `<dt>${rot}</dt><dd>${v}</dd>` : '');
+  $('#corpo').innerHTML = `<div class="reservas">${rs.map((r) => `<article class="reserva" data-id="${r.id}"><div><div class="tipo">${esc(r.tipo || 'Reserva')}<span class="tag ${esc((r.situacao || '').replace(' ', '-'))}">${esc(r.situacao)}</span></div><h3>${esc(r.titulo)}</h3></div>
+      <button class="ic" data-ed aria-label="Editar reserva">✎</button><dl>${linha('Quando', esc([ddmm(r.data), r.hora].filter(Boolean).join(' · ')))}${linha('Código', esc(r.codigo))}${linha('Contato', esc(r.contato))}
+      ${linha('Link', r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">abrir</a>` : '')}${linha('Nota', esc(r.nota))}</dl></article>`).join('') || '<div class="vazio">Nenhuma reserva ainda.</div>'}</div>
+    <button class="pri add" id="nr">Nova reserva</button>`;
+  $('#corpo').onchange = null;
+  $('#corpo').onclick = async (e) => {
+    if (e.target.closest('#nr')) {
+      const r = await editar('reservas', { situacao: 'a reservar' }, { titulo: 'Nova reserva', novo: true });
+      if (r.acao === 'salvar' && (await salvar('reservas', { id: uid(), viagem_id: D.viagem.id, ordem: proxOrdem(rs), ...r.dados, situacao: r.dados.situacao || 'a reservar' }))) recarregar();
+      return;
+    }
+    const b = e.target.closest('[data-ed]'); if (!b) return;
+    const x = D.reservas.find((y) => y.id === b.closest('.reserva').dataset.id);
+    const r = await editar('reservas', x, { titulo: 'Editar reserva' });
+    if (r.acao === 'salvar' && (await salvar('reservas', { ...x, ...r.dados }))) recarregar();
+    if (r.acao === 'apagar' && (await apagar('reservas', x.id))) recarregar();
+  };
+}
+
+// Roteiro
+function abaRoteiro(D) {
+  const dias = [...D.dias].sort((a, b) => a.data.localeCompare(b.data));
+  const atv = (dia) => D.atividades.filter((a) => a.dia_id === dia.id).sort(porOrdem);
+  const fts = (dia) => D.fotos.filter((f) => f.dia_id === dia.id).sort(porOrdem);
+  $('#corpo').innerHTML = `<div class="dias">${dias.map((d) => `<article class="dia" data-dia="${d.id}"><div class="dh"><div class="n">${ddmm(d.data)}</div><div class="sem">${esc(semana(d.data))}</div><div class="loc">${esc(d.local || '')}</div></div>
+      <div><div class="tt"><h3>${esc(d.titulo || '')}</h3><button class="ic" data-ed-dia aria-label="Editar dia">✎</button></div>
+      <ul class="tl">${atv(d).map((a) => `<li class="${a.destaque ? 'dest' : ''}" data-atv="${a.id}"><time>${esc(a.hora || '')}</time><span>${esc(a.texto)}</span><button class="ic" data-ed-atv aria-label="Editar atividade">✎</button></li>`).join('')}</ul>
+      ${d.dica ? `<p class="dica">${esc(d.dica)}</p>` : ''}
+      ${fts(d).length ? `<div class="gal">${fts(d).map((f) => `<figure data-foto="${f.id}"><img src="${esc(f.url)}" alt="${esc(f.legenda || '')}" loading="lazy"><figcaption>${esc(f.legenda || '')}${f.credito ? `<a href="${esc(f.credito_url || '#')}" target="_blank" rel="noopener">Foto: ${esc(f.credito)}</a>` : ''}</figcaption><button class="ic" data-ed-foto aria-label="Editar foto">✎</button></figure>`).join('')}</div>` : ''}
+      <div class="botoes"><button data-nova-atv>+ Atividade</button><button data-nova-foto>+ Foto</button></div></div></article>`).join('') || '<div class="vazio">Roteiro vazio. Adicione o primeiro dia.</div>'}</div>
+    <button class="pri add" id="nd">Novo dia</button>`;
+  $('#corpo').onchange = null;
+  $('#corpo').onclick = async (e) => {
+    const vid = D.viagem.id;
+    if (e.target.closest('#nd')) {
+      const ult = dias.at(-1); let prox = D.viagem.inicio || iso(hoje());
+      if (ult) { const x = dt(ult.data); x.setDate(x.getDate() + 1); prox = iso(x); }
+      const r = await editar('dias', { data: prox }, { titulo: 'Novo dia', novo: true });
+      if (r.acao === 'salvar' && (await salvar('dias', { id: uid(), viagem_id: vid, ...r.dados }))) recarregar();
+      return;
+    }
+    const art = e.target.closest('[data-dia]'); if (!art) return;
+    const dia = D.dias.find((d) => d.id === art.dataset.dia);
+    if (e.target.closest('[data-ed-dia]')) {
+      const r = await editar('dias', dia, { titulo: 'Editar dia' });
+      if (r.acao === 'salvar' && (await salvar('dias', { ...dia, ...r.dados }))) recarregar();
+      if (r.acao === 'apagar' && (await apagar('dias', dia.id))) recarregar();
+    } else if (e.target.closest('[data-nova-atv]')) {
+      const r = await editar('atividades', {}, { titulo: 'Nova atividade', novo: true });
+      if (r.acao === 'salvar' && (await salvar('atividades', { id: uid(), viagem_id: vid, dia_id: dia.id, ordem: proxOrdem(atv(dia)), ...r.dados }))) recarregar();
+    } else if (e.target.closest('[data-ed-atv]')) {
+      const a = D.atividades.find((x) => x.id === e.target.closest('[data-atv]').dataset.atv);
+      const r = await editar('atividades', a, { titulo: 'Editar atividade' });
+      if (r.acao === 'salvar' && (await salvar('atividades', { ...a, ...r.dados }))) recarregar();
+      if (r.acao === 'apagar' && (await apagar('atividades', a.id))) recarregar();
+    } else if (e.target.closest('[data-nova-foto]') || e.target.closest('[data-ed-foto]')) {
+      const fig = e.target.closest('[data-foto]');
+      const f = fig ? D.fotos.find((x) => x.id === fig.dataset.foto) : {};
+      const r = await editar('fotos', f, { titulo: fig ? 'Editar foto' : 'Nova foto', novo: !fig });
+      if (r.acao === 'apagar' && (await apagar('fotos', f.id))) return recarregar();
+      if (r.acao !== 'salvar') return;
+      const { arquivo, ...dados } = r.dados;
+      if (arquivo) {
+        aviso('Enviando foto…');
+        try { dados.url = await api.enviarFoto(await reduzir(arquivo)); } catch (err) { return aviso('Não foi possível enviar a foto: ' + err.message); }
+      }
+      dados.url = dados.url || f.url;
+      if (!dados.url) return aviso('Escolha uma foto ou informe um endereço.');
+      if (await salvar('fotos', { ...f, id: f.id || uid(), viagem_id: vid, dia_id: dia.id, ordem: f.ordem ?? proxOrdem(fts(dia)), ...dados })) recarregar();
+    }
+  };
+}
+
+// ---------- início do app ----------
+(async () => {
+  try { api = await criarApi(); }
+  catch (e) { app.innerHTML = '<p class="carregando">Não foi possível conectar. Verifique a internet e recarregue.</p>'; return; }
+  eu = await api.eu().catch(() => null);
+  api.aoMudarSessao(async (ev) => {
+    if (ev === 'SIGNED_IN' || ev === 'SIGNED_OUT') {
+      eu = await api.eu().catch(() => null);
+      render();
+    }
+  });
+  let t = null;
+  pararOuvir = api.ouvir(() => { clearTimeout(t); t = setTimeout(() => { if ($('#dlg').open) return; rota().viagem ? recarregar() : render(); }, 400); });
+  addEventListener('hashchange', render);
+  render();
+})();
