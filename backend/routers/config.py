@@ -8,10 +8,12 @@ router = APIRouter()
 
 # Mapa explícito de model_id → provider
 MODEL_PROVIDER_MAP: dict[str, str] = {
-    'gpt-5-mini':               'openai',
-    'gpt-5-nano':               'openai',
+    'gpt-5.4-mini':             'openai',
+    'gpt-5.4-nano':             'openai',
     'gpt-4o':                   'openai',
     'gpt-4o-mini':              'openai',
+    'claude-sonnet-5-5':        'anthropic',
+    'claude-haiku-5-5':         'anthropic',
     'claude-sonnet-4-6':        'anthropic',
     'claude-haiku-4-5-20251001': 'anthropic',
     'gemini-2.5-flash':         'google',

@@ -33,8 +33,8 @@ class Settings(BaseSettings):
     SKIP_PDF_LOAD: bool = False
 
     # Model Defaults
-    DEFAULT_MODEL_ID: str = "gpt-5-nano"
-    ORCHESTRATOR_MODEL_ID: str = "gpt-5-mini"
+    DEFAULT_MODEL_ID: str = "gpt-5.4-nano"
+    ORCHESTRATOR_MODEL_ID: str = "gpt-5.4-mini"
     CRIADOR_MIDIA_MODEL_ID: str = "gemini-2.5-flash"
 
     # Database Constants
