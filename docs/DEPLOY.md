@@ -283,6 +283,19 @@ docker compose -f docker-compose.prod.yml logs backend --tail=50
 docker exec -it multiagentes-backend-1 env | grep OPENAI
 ```
 
+### Deploy falha com "error from registry: denied"
+
+As imagens são públicas no GHCR, mas um login antigo salvo no Docker da VPS faz o registro negar até imagem pública. Na VPS:
+
+```bash
+grep -o '"ghcr.io"' ~/.docker/config.json   # se aparecer, há login salvo
+docker logout ghcr.io
+```
+
+### Deploy falha com "Load key ...: error in libcrypto"
+
+O secret `VPS_SSH_KEY` chegou corrompido (copiar uma chave de várias linhas pelo terminal do navegador costuma quebrar o texto). Gere a chave de novo e cole a saída de `base64 -w0 ~/.ssh/github_deploy`, que é uma linha só.
+
 ### Health check falha
 
 ```bash
