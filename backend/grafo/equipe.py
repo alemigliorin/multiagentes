@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 from grafo.especialistas.base import criar_especialista
 from grafo.ferramentas.busca import busca_profunda, busca_rapida
+from grafo.ferramentas.documentos import ferramentas_documentos
 from grafo.ferramentas.transcricoes import ferramentas_transcricoes
 
 
@@ -13,6 +14,8 @@ class Servicos:
     """Acesso a dados que as ferramentas dos especialistas usam (repositórios do banco)."""
 
     transcricoes: object | None = None
+    documentos: object | None = None
+    embeddings: object | None = None
 
 
 @dataclass
@@ -49,6 +52,12 @@ EQUIPE: list[Especialista] = [
         "criador_experts",
         "Criador de Experts",
         "Delega ao Criador de Experts a criação de Big Idea, persona, posicionamento, voz e matriz de conteúdo de um expert ou projeto.",
+    ),
+    Especialista(
+        "agente_pdf",
+        "Agente de PDF",
+        ("Delega ao Agente de PDF consultas a documentos internos (PDFs) já carregados no sistema: relatórios, resultados financeiros, balanços. Use ANTES de pesquisar na internet quando o pedido citar relatórios, PDFs ou resultados de uma empresa em um período."),
+        lambda servicos: ferramentas_documentos(servicos.documentos, servicos.embeddings) if servicos.documentos else [],
     ),
 ]
 

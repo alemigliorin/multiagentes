@@ -133,7 +133,7 @@ As sessões são armazenadas na tabela `ai.sessions` e as aprovações de ferram
 
 ### API v2 (LangGraph) — protótipo
 
-Roda em `http://127.0.0.1:8001` (`uv run servidor_v2.py`). Especialistas ligados ao orquestrador: **Pesquisador**, **Copywriter** (base de roteiros de criadores, tabela `langgraph.transcricoes`), **Jurídico** e **Criador de Experts**.
+Roda em `http://127.0.0.1:8001` (`uv run servidor_v2.py`). Especialistas ligados ao orquestrador: **Pesquisador**, **Copywriter** (base de roteiros de criadores, tabela `langgraph.transcricoes`), **Jurídico**, **Criador de Experts** e **Agente de PDF** (busca por significado nos documentos do usuário).
 
 Todas as rotas, menos `/health`, exigem `Authorization: Bearer <access_token do Supabase>`. Sem token ou com token inválido/expirado → `401`. Cada usuário só vê e apaga as próprias conversas (conversa de outro → `404`).
 
@@ -165,6 +165,11 @@ Eventos, na ordem em que podem chegar:
 **`DELETE /v2/conversas/{conversa_id}`** — apaga a conversa e a memória dela. `204`, ou `404` se não existe ou é de outro usuário.
 
 **`GET /v2/modelos`** — modelo padrão e lista de modelos aceitos.
+
+**Documentos (PDF)** — até 20 MB por arquivo (`413` acima disso; `400` se não for PDF; `422` se o PDF não tiver texto extraível, como um digitalizado):
+- **`POST /v2/documentos`** (multipart, campo `arquivo`) — indexa o PDF na base do usuário: texto por página, trechos de até 1.500 caracteres com 200 de sobreposição, embeddings `text-embedding-3-small`. Resposta `201` com `documento_id`, `nome`, `paginas`, `trechos`.
+- **`POST /v2/documentos/extrair`** — só extrai o texto (até 90 mil caracteres, `truncado` indica corte), para anexar a uma mensagem. Mensagens aceitam até 100 mil caracteres.
+- **`GET /v2/documentos`** — documentos do usuário. **`DELETE /v2/documentos/{id}`** — apaga o documento e seus trechos (`404` se for de outro usuário).
 
 **`GET /health`** — `{"status": "ok"}` (público).
 

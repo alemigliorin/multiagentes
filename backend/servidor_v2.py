@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
@@ -17,6 +17,7 @@ from api_v2.autenticacao import Usuario, VerificadorToken, usuario_atual
 from api_v2.limites import LimitadorUso, LimiteExcedido
 from config.cors import parse_allowed_origins
 from config.settings import settings
+from grafo.documentos import PdfInvalido, criar_embeddings, dividir_em_trechos, ler_pdf
 from grafo.equipe import Servicos
 from grafo.memoria import abrir_banco
 from grafo.modelos import MODELOS, ModeloInvalido, validar_modelo
@@ -27,10 +28,12 @@ load_dotenv()  # expõe ao LangChain variáveis do .env, como LANGSMITH_TRACING
 log = logging.getLogger(__name__)
 
 ID_CONVERSA = r"^[A-Za-z0-9_-]{1,100}$"
+LIMITE_PDF = 20 * 1024 * 1024
+LIMITE_TEXTO_EXTRAIDO = 90_000
 
 
 class PedidoChat(BaseModel):
-    mensagem: str = Field(min_length=1, max_length=20_000)
+    mensagem: str = Field(min_length=1, max_length=100_000)  # comporta o texto de um PDF anexado
     conversa_id: str | None = Field(default=None, pattern=ID_CONVERSA)
     modelo: str | None = None
 
@@ -68,18 +71,44 @@ async def _eventos_chat(grafo, limitador: LimitadorUso, usuario: Usuario, pedido
         limitador.finalizar(usuario.id)
 
 
-def criar_app(grafo=None, conversas=None, verificador: VerificadorToken | None = None, limitador: LimitadorUso | None = None) -> FastAPI:
+async def _ler_upload(arquivo: UploadFile, limite: int) -> bytes:
+    conteudo = await arquivo.read(limite + 1)
+    if len(conteudo) > limite:
+        raise HTTPException(status_code=413, detail=f"Arquivo maior que {limite // (1024 * 1024)} MB.")
+    return conteudo
+
+
+def _paginas_do_pdf(conteudo: bytes) -> list[str]:
+    try:
+        paginas = ler_pdf(conteudo)
+    except PdfInvalido as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    if not any(paginas):
+        raise HTTPException(status_code=422, detail="O PDF não tem texto extraível (pode ser digitalizado como imagem).")
+    return paginas
+
+
+def criar_app(
+    grafo=None,
+    conversas=None,
+    verificador: VerificadorToken | None = None,
+    limitador: LimitadorUso | None = None,
+    documentos=None,
+    embeddings=None,
+) -> FastAPI:
     @asynccontextmanager
     async def ciclo_de_vida(app: FastAPI):
         app.state.verificador = verificador or VerificadorToken(settings.SUPABASE_URL)
         app.state.limitador = limitador or LimitadorUso()
+        app.state.embeddings = embeddings or criar_embeddings()
         if grafo is not None:
-            app.state.grafo, app.state.conversas = grafo, conversas
+            app.state.grafo, app.state.conversas, app.state.documentos = grafo, conversas, documentos
             yield
             return
         async with abrir_banco(settings.SUPABASE_DB_URL) as banco:
-            app.state.grafo = criar_orquestrador(checkpointer=banco.memoria, servicos=Servicos(transcricoes=banco.transcricoes))
-            app.state.conversas = banco.conversas
+            servicos = Servicos(transcricoes=banco.transcricoes, documentos=banco.documentos, embeddings=app.state.embeddings)
+            app.state.grafo = criar_orquestrador(checkpointer=banco.memoria, servicos=servicos)
+            app.state.conversas, app.state.documentos = banco.conversas, banco.documentos
             yield
 
     app = FastAPI(title="Multiagentes v2 (LangGraph)", lifespan=ciclo_de_vida)
@@ -136,6 +165,33 @@ def criar_app(grafo=None, conversas=None, verificador: VerificadorToken | None =
         if not await request.app.state.conversas.apagar(usuario.id, conversa_id):
             raise HTTPException(status_code=404, detail="Conversa não encontrada")
         await request.app.state.grafo.checkpointer.adelete_thread(f"{usuario.id}:{conversa_id}")
+        return Response(status_code=204)
+
+    @app.get("/v2/documentos")
+    async def listar_documentos(request: Request, usuario: Usuario = Depends(usuario_atual)):
+        return {"documentos": await request.app.state.documentos.listar(usuario.id)}
+
+    @app.post("/v2/documentos", status_code=201)
+    async def indexar_documento(request: Request, arquivo: UploadFile = File(...), usuario: Usuario = Depends(usuario_atual)):
+        """Indexa um PDF na base do usuário, para o Agente de PDF consultar."""
+        paginas = _paginas_do_pdf(await _ler_upload(arquivo, LIMITE_PDF))
+        trechos = dividir_em_trechos(paginas)
+        vetores = await request.app.state.embeddings.aembed_documents([texto for _, texto in trechos])
+        nome = (arquivo.filename or "documento.pdf")[:200]
+        documento_id = await request.app.state.documentos.adicionar(usuario.id, nome, len(paginas), [(p, t, v) for (p, t), v in zip(trechos, vetores, strict=True)])
+        return {"documento_id": documento_id, "nome": nome, "paginas": len(paginas), "trechos": len(trechos)}
+
+    @app.post("/v2/documentos/extrair")
+    async def extrair_texto(arquivo: UploadFile = File(...), usuario: Usuario = Depends(usuario_atual)):
+        """Só extrai o texto do PDF (para anexar a uma mensagem), sem indexar."""
+        texto = "\n\n".join(_paginas_do_pdf(await _ler_upload(arquivo, LIMITE_PDF)))
+        truncado = len(texto) > LIMITE_TEXTO_EXTRAIDO
+        return {"nome": arquivo.filename, "texto": texto[:LIMITE_TEXTO_EXTRAIDO], "truncado": truncado}
+
+    @app.delete("/v2/documentos/{documento_id}", status_code=204)
+    async def apagar_documento(documento_id: str, request: Request, usuario: Usuario = Depends(usuario_atual)):
+        if not await request.app.state.documentos.apagar(usuario.id, documento_id):
+            raise HTTPException(status_code=404, detail="Documento não encontrado")
         return Response(status_code=204)
 
     return app

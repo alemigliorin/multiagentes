@@ -117,6 +117,14 @@ Para levar as transcrições antigas (`backend/transcricoes.json`) para o banco,
 uv run python -m scripts.migracoes.importar_transcricoes --email voce@exemplo.com
 ```
 
+Para levar os PDFs já indexados pelo Agno (`ai.pdf_documents`) para o v2, reaproveitando os embeddings e descartando cópias repetidas:
+
+```bash
+uv run python -m scripts.migracoes.importar_documentos --email voce@exemplo.com
+```
+
+O pgvector do Supabase fica no schema `extensions`; o servidor usa `search_path = langgraph, extensions`.
+
 A API v2 exige login: o chat de terminal faz o login no Supabase Auth com a sua conta e envia o token. A senha não é exibida nem gravada.
 
 Na primeira subida o servidor cria o schema `langgraph` no Postgres do Supabase e as tabelas do checkpointer (idempotente). Usa a mesma `SUPABASE_DB_URL` do backend atual.

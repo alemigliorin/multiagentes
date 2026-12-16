@@ -154,12 +154,13 @@ Se qualquer etapa falhar, o build é bloqueado e as imagens não são publicadas
 | `servidor_v2.py` — login obrigatório, isolamento entre usuários, eventos SSE, validação, limites, CORS | Integration (`tests/grafo/`) | 19 casos |
 | `api_v2/` — validação de token, limites de uso, registro de conversas | Unit (`tests/api_v2/`) | 15 casos |
 | `grafo/equipe.py`, `dados/transcricoes.py`, importação de transcrições | Unit (`tests/grafo/test_equipe.py`) | 6 casos |
+| Documentos: leitura de PDF, trechos, busca por usuário, rotas, limites de upload, migração | Unit + Integration (`tests/grafo/test_documentos.py`) | 11 casos |
 
 ### Testes do backend v2 (`tests/grafo/`)
 
 Rodam com `asyncio_mode = "auto"` (testes `async def` não precisam de marcação). Usam um modelo simulado (`ModeloFalso`, respostas pré-definidas) e memória em RAM (`InMemorySaver`): não chamam OpenAI, Anthropic, Tavily nem o Supabase. A fixture autouse `sem_chaves_reais` troca as chaves das configurações por valores falsos, porque `settings` já carregou o `.env` real quando o teste começa. Para um teste novo do grafo, use a fixture `criar_grafo(*respostas)` passando as mensagens que o modelo deve devolver.
 
-Os testes de autenticação (`tests/api_v2/tokens.py`) geram uma chave EC na hora e assinam tokens no mesmo formato do Supabase; a busca das chaves públicas é substituída por `JwksFalso`. Nenhum teste fala com o Supabase.
+Os testes de autenticação (`tests/api_v2/tokens.py`) geram uma chave EC na hora e assinam tokens no mesmo formato do Supabase; a busca das chaves públicas é substituída por `JwksFalso`. Nenhum teste fala com o Supabase. Os testes de documentos geram PDFs mínimos (`tests/grafo/pdf_teste.py`) e usam `EmbeddingsFalsos`, determinísticos e sem chamar a OpenAI.
 
 ### Próximos testes a implementar
 
