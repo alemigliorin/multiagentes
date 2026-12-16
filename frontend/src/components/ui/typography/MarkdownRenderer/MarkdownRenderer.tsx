@@ -18,8 +18,8 @@ const customSanitizeSchema = {
     ...defaultSchema.attributes,
     img: ['src', 'alt', 'width', 'height', 'className'],
     video: ['src', 'controls', 'width', 'height', 'className'],
-    source: ['src', 'type'],
-  },
+    source: ['src', 'type']
+  }
 }
 
 const MarkdownRenderer: FC<MarkdownRendererProps> = ({
@@ -41,4 +41,3 @@ const MarkdownRenderer: FC<MarkdownRendererProps> = ({
 )
 
 export default MarkdownRenderer
-

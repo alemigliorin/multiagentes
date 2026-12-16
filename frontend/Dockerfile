@@ -1,12 +1,12 @@
-FROM node:20-alpine AS base
+FROM node:22-alpine AS base
+
+# pnpm na versão fixada em package.json (campo packageManager)
+RUN corepack enable
 
 # Install dependencies only when needed
 FROM base AS deps
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
-
-# Instala pnpm globalmente
-RUN npm install -g pnpm
 
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
@@ -17,7 +17,6 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-RUN npm install -g pnpm
 ENV NEXT_TELEMETRY_DISABLED=1
 
 # Build-time environment variables

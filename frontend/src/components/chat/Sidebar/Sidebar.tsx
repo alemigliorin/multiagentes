@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import useConversa from '@/hooks/useConversa'
 import { useStore } from '@/store'
 import { motion, AnimatePresence } from 'framer-motion'
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useSyncExternalStore } from 'react'
 import {
   PanelLeftClose,
   PanelLeft,
@@ -38,12 +38,13 @@ const Sidebar = () => {
   const prevCollapsedRef = useRef(false)
   const { conversaId, carregarConversas, abrir, nova } = useConversa()
   const { messages, hydrated } = useStore()
-  const [isMounted, setIsMounted] = useState(false)
   const { theme, setTheme } = useTheme()
-
-  useEffect(() => {
-    setIsMounted(true)
-  }, [])
+  // true só no navegador: evita diferença entre o HTML do servidor e o do cliente (tema)
+  const isMounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  )
 
   // Ao abrir a página: lista as conversas e, se a URL já indica uma, carrega o histórico dela
   useEffect(() => {

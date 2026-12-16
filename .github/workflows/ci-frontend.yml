@@ -20,18 +20,23 @@ jobs:
     defaults:
       run:
         working-directory: ./frontend
+    env:
+      # Valores falsos: o CI não fala com o Supabase nem com o backend; sem login, o app manda para /login
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: chave-falsa-de-teste
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
     steps:
       - uses: actions/checkout@v4
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: latest
+          package_json_file: frontend/package.json
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'pnpm'
           cache-dependency-path: frontend/pnpm-lock.yaml
 
@@ -40,6 +45,9 @@ jobs:
 
       - name: Run validate script (lint + typecheck)
         run: pnpm run validate
+
+      - name: Build
+        run: pnpm run build
 
       - name: Run Security Audit
         run: pnpm audit --audit-level=high

@@ -89,4 +89,14 @@ No Windows, `quality.bat` roda todos de uma vez.
 O GitHub Actions (`.github/workflows/`) roda em todo push e PR para `main`:
 
 1. Backend: `ruff format --check`, `ruff check`, `bandit`, `pip-audit` e `pytest` com cobertura mínima de 75%
-2. Frontend: `pnpm run validate` (lint, formato, tipos), `pnpm audit` e Playwright
+2. Frontend: `pnpm run validate` (ESLint, Prettier, tipos), `pnpm run build`, `pnpm audit` e Playwright
+
+O frontend usa Node 22 e o pnpm da versão fixada em `frontend/package.json` (campo `packageManager`). No CI, as variáveis do Supabase são falsas: o teste do Playwright confere que, sem login, a página inicial leva à tela de login.
+
+Para rodar o mesmo localmente, dentro de `frontend/`:
+
+```bash
+pnpm run validate && pnpm run build && pnpm audit --audit-level=high
+```
+
+O Playwright precisa do Chromium dele (`pnpm exec playwright install chromium`, um download de cerca de 100 MB) e da porta 3000 livre: `pnpm exec playwright test`.
