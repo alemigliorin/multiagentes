@@ -160,13 +160,18 @@ Centraliza toda configuração via Pydantic `BaseSettings`. Valores são lidos d
 
 ### Frontend (`frontend/`)
 
-- **App Router** (Next.js 13+): páginas em `src/app/`
-- **Zustand** (`store.ts`): estado global do chat com persistência em `localStorage`
-- **Supabase SSR**: autenticação server-side com cookies
+- **App Router** (Next.js 16): páginas em `src/app/`
+- **Supabase SSR**: autenticação com cookies; `src/utils/supabase/proxy.ts` manda para `/login` quem não está logado
+- **`src/api/v2.ts`**: cliente da API v2. Toda chamada leva `Authorization: Bearer <access_token>` da sessão do Supabase. `conversar()` lê o SSE de `POST /v2/chat` com `fetch` (o `EventSource` não envia cabeçalhos)
+- **`src/hooks/useConversa.ts`**: enviar mensagem (aplica os eventos `texto`, `delegacao_inicio/fim`, `erro`, `fim` na resposta em andamento), abrir, criar e listar conversas. A conversa aberta fica na URL (`?conversa=<id>`)
+- **Zustand** (`store.ts`): mensagens, lista de conversas e, persistidos no `localStorage`, modelo escolhido e pastas de projeto
+- O modelo escolhido na barra lateral (lista de `GET /v2/modelos`) vai em cada `POST /v2/chat`; não há configuração global no servidor
 
 ## Fluxo de uma Requisição
 
 ```
+> Fluxo da API antiga (Agno). Na v2: o frontend faz `POST /v2/chat` com o token; o servidor valida o token, aplica os limites, registra a conversa e devolve SSE com os eventos do orquestrador e das delegações.
+
 1. Usuário digita mensagem no chat (Next.js)
 2. Frontend POST /agents/{agent_id}/runs com Bearer token
 3. FastAPI → CORSMiddleware → auth_logging middleware

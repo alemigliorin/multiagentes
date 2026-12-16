@@ -2,7 +2,6 @@
 
 import { FC, useState } from 'react'
 
-
 import Link from 'next/link'
 import { cn } from '@/lib/utils'
 
@@ -136,14 +135,36 @@ const Blockquote = ({ className, ...props }: BlockquoteProps) => (
   />
 )
 
-const AnchorLink = ({ className, ...props }: AnchorLinkProps) => (
-  <a
-    className={cn(className, 'cursor-pointer text-xs underline')}
-    target="_blank"
-    rel="noopener noreferrer"
-    {...filterProps(props)}
-  />
-)
+const AnchorLink = ({ className, ...props }: AnchorLinkProps) => {
+  // Vídeos gerados pelo Criador de Mídia chegam como link para um .mp4: mostra o player
+  if (typeof props.href === 'string' && /\.mp4(\?|$)/.test(props.href)) {
+    return (
+      <span className="flex w-full max-w-xl flex-col gap-1">
+        <video
+          src={props.href}
+          controls
+          className="w-full rounded-md bg-black"
+        />
+        <a
+          href={props.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-xs underline"
+        >
+          Baixar vídeo
+        </a>
+      </span>
+    )
+  }
+  return (
+    <a
+      className={cn(className, 'cursor-pointer text-xs underline')}
+      target="_blank"
+      rel="noopener noreferrer"
+      {...filterProps(props)}
+    />
+  )
+}
 
 const Heading1 = ({ className, ...props }: HeadingProps) => (
   <h1 className={cn(className, HEADING_SIZES[3])} {...filterProps(props)} />

@@ -1,89 +1,52 @@
-import { useQueryState } from 'nuqs'
-import { SessionEntry } from '@/types/os'
-import { Button } from '../../../ui/button'
-import useSessionLoader from '@/hooks/useSessionLoader'
-import { deleteSessionAPI } from '@/api/os'
-import { useStore } from '@/store'
-import { toast } from 'sonner'
-import Icon from '@/components/ui/icon'
 import { useState } from 'react'
-import DeleteSessionModal from './DeleteSessionModal'
-import useChatActions from '@/hooks/useChatActions'
-import { truncateText, cn } from '@/lib/utils'
+import { toast } from 'sonner'
 
-type SessionItemProps = SessionEntry & {
+import { api } from '@/api/v2'
+import Icon from '@/components/ui/icon'
+import useConversa from '@/hooks/useConversa'
+import { truncateText, cn } from '@/lib/utils'
+import { useStore } from '@/store'
+import type { Conversa } from '@/types/v2'
+
+import { Button } from '../../../ui/button'
+import DeleteSessionModal from './DeleteSessionModal'
+
+interface SessionItemProps {
+  conversa: Conversa
   isSelected: boolean
-  currentSessionId: string | null
-  onSessionClick: () => void
 }
-const SessionItem = ({
-  session_name: title,
-  session_id,
-  isSelected,
-  currentSessionId,
-  onSessionClick
-}: SessionItemProps) => {
-  const [agentId] = useQueryState('agent')
-  const [teamId] = useQueryState('team')
-  const [dbId] = useQueryState('db_id')
-  const [, setSessionId] = useQueryState('session')
-  const authToken = useStore((state) => state.authToken)
-  const { getSession } = useSessionLoader()
-  const { selectedEndpoint, sessionsData, setSessionsData, mode } = useStore()
+
+const SessionItem = ({ conversa, isSelected }: SessionItemProps) => {
+  const { selecionar, nova } = useConversa()
+  const { setConversas, isStreaming } = useStore()
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
-  const { clearChat } = useChatActions()
+  const id = conversa.conversa_id
 
-  const handleGetSession = async () => {
-    if (!(agentId || teamId || dbId)) return
-
-    onSessionClick()
-    await getSession(
-      {
-        entityType: mode,
-        agentId,
-        teamId,
-        dbId: dbId ?? ''
-      },
-      session_id
-    )
-    setSessionId(session_id)
+  const handleOpen = async () => {
+    if (isSelected || isStreaming) return
+    await selecionar(id)
   }
 
-  const handleDeleteSession = async () => {
-    if (!(agentId || teamId || dbId)) return
+  const handleDelete = async () => {
     setIsDeleting(true)
     try {
-      const response = await deleteSessionAPI(
-        selectedEndpoint,
-        dbId ?? '',
-        session_id,
-        authToken
+      await api.apagarConversa(id)
+      setConversas((anteriores) =>
+        (anteriores || []).filter((c) => c.conversa_id !== id)
       )
-
-      if (response?.ok && sessionsData) {
-        setSessionsData(sessionsData.filter((s) => s.session_id !== session_id))
-        // If the deleted session was the active one, clear the chat
-        if (currentSessionId === session_id) {
-          setSessionId(null)
-          clearChat()
-        }
-        toast.success('Session deleted')
-      } else {
-        const errorMsg = await response?.text()
-        toast.error(
-          `Failed to delete session: ${response?.statusText || 'Unknown error'} ${errorMsg || ''}`
-        )
-      }
-    } catch (error) {
+      if (isSelected) nova()
+      toast.success('Conversa apagada')
+    } catch (erro) {
       toast.error(
-        `Failed to delete session: ${error instanceof Error ? error.message : String(error)}`
+        `Não foi possível apagar: ${erro instanceof Error ? erro.message : String(erro)}`
       )
     } finally {
       setIsDeleteModalOpen(false)
       setIsDeleting(false)
     }
   }
+
   return (
     <>
       <div
@@ -93,15 +56,12 @@ const SessionItem = ({
             ? 'bg-primary/10 cursor-default'
             : 'hover:bg-background-secondary/80 cursor-pointer bg-background-secondary'
         )}
-        onClick={handleGetSession}
+        onClick={handleOpen}
+        title={conversa.titulo}
       >
-        <div className="flex flex-col gap-1">
-          <h4
-            className={cn('text-sm font-medium', isSelected && 'text-primary')}
-          >
-            {truncateText(title, 20)}
-          </h4>
-        </div>
+        <h4 className={cn('text-sm font-medium', isSelected && 'text-primary')}>
+          {truncateText(conversa.titulo, 20)}
+        </h4>
         <Button
           variant="ghost"
           size="icon"
@@ -117,7 +77,7 @@ const SessionItem = ({
       <DeleteSessionModal
         isOpen={isDeleteModalOpen}
         onClose={() => setIsDeleteModalOpen(false)}
-        onDelete={handleDeleteSession}
+        onDelete={handleDelete}
         isDeleting={isDeleting}
       />
     </>

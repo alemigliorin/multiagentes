@@ -1,95 +1,78 @@
+import { memo } from 'react'
+
 import Icon from '@/components/ui/icon'
 import MarkdownRenderer from '@/components/ui/typography/MarkdownRenderer'
-import { useStore } from '@/store'
-import type { ChatMessage } from '@/types/os'
-import Videos from './Multimedia/Videos'
-import Images from './Multimedia/Images'
-import Audios from './Multimedia/Audios'
-import { memo } from 'react'
+import type { Mensagem } from '@/types/v2'
+
 import AgentThinkingLoader from './AgentThinkingLoader'
 
 interface MessageProps {
-  message: ChatMessage
+  message: Mensagem
 }
 
-const AgentMessage = ({ message }: MessageProps) => {
-  const { streamingErrorMessage } = useStore()
-  let messageContent
-  if (message.streamingError) {
-    messageContent = (
-      <p className="text-destructive">
-        Oops! Something went wrong while streaming.{' '}
-        {streamingErrorMessage ? (
-          <>{streamingErrorMessage}</>
-        ) : (
-          'Please try refreshing the page or try again later.'
-        )}
-      </p>
-    )
-  } else if (message.content) {
-    messageContent = (
-      <div className="flex w-full flex-col gap-4">
-        <MarkdownRenderer>{message.content}</MarkdownRenderer>
-        {message.videos && message.videos.length > 0 && (
-          <Videos videos={message.videos} />
-        )}
-        {message.images && message.images.length > 0 && (
-          <Images images={message.images} />
-        )}
-        {message.audio && message.audio.length > 0 && (
-          <Audios audio={message.audio} />
-        )}
-      </div>
-    )
-  } else if (message.response_audio) {
-    if (!message.response_audio.transcript) {
-      messageContent = (
-        <div className="mt-2 flex items-start">
+const ROTULOS: Record<string, string> = {
+  pesquisador: 'Pesquisador',
+  copywriter: 'Copywriter',
+  juridico: 'Jurídico',
+  criador_experts: 'Criador de Experts',
+  agente_pdf: 'Agente de PDF',
+  criador_midia: 'Criador de Mídia'
+}
+
+const Delegacoes = ({ message }: MessageProps) =>
+  message.delegacoes && message.delegacoes.length > 0 ? (
+    <div className="flex flex-wrap gap-2">
+      {message.delegacoes.map((d, i) => (
+        <span
+          key={`${d.agente}-${i}`}
+          className="text-primary/80 flex items-center gap-1.5 rounded-full bg-accent px-2.5 py-1 text-xs"
+        >
+          <span
+            className={
+              d.terminou
+                ? 'h-1.5 w-1.5 rounded-full bg-green-500'
+                : 'h-1.5 w-1.5 animate-pulse rounded-full bg-brand'
+            }
+          />
+          {ROTULOS[d.agente] || d.agente}
+          {!d.terminou && ' trabalhando...'}
+        </span>
+      ))}
+    </div>
+  ) : null
+
+const AgentMessage = ({ message }: MessageProps) => (
+  <div className="flex flex-row items-start gap-4 font-geist">
+    <div className="flex-shrink-0">
+      <Icon type="agent" size="sm" />
+    </div>
+    <div className="flex w-full flex-col gap-3">
+      <Delegacoes message={message} />
+      {message.conteudo && (
+        <MarkdownRenderer>{message.conteudo}</MarkdownRenderer>
+      )}
+      {message.erro && (
+        <p className="text-sm text-destructive">{message.erro}</p>
+      )}
+      {message.emAndamento && !message.conteudo && !message.erro && (
+        <div className="mt-2">
           <AgentThinkingLoader />
         </div>
-      )
-    } else {
-      messageContent = (
-        <div className="flex w-full flex-col gap-4">
-          <MarkdownRenderer>
-            {message.response_audio.transcript}
-          </MarkdownRenderer>
-          {message.response_audio.content && message.response_audio && (
-            <Audios audio={[message.response_audio]} />
-          )}
-        </div>
-      )
-    }
-  } else {
-    messageContent = (
-      <div className="mt-2">
-        <AgentThinkingLoader />
-      </div>
-    )
-  }
-
-  return (
-    <div className="flex flex-row items-start gap-4 font-geist">
-      <div className="flex-shrink-0">
-        <Icon type="agent" size="sm" />
-      </div>
-      {messageContent}
+      )}
     </div>
-  )
-}
+  </div>
+)
 
-const UserMessage = memo(({ message }: MessageProps) => {
-  return (
-    <div className="flex items-start gap-4 pt-4 text-start max-md:break-words">
-      <div className="flex-shrink-0">
-        <Icon type="user" size="sm" />
-      </div>
-      <div className="text-md rounded-lg font-geist text-foreground">
-        {message.content}
-      </div>
+const UserMessage = memo(({ message }: MessageProps) => (
+  <div className="flex items-start gap-4 pt-4 text-start max-md:break-words">
+    <div className="flex-shrink-0">
+      <Icon type="user" size="sm" />
     </div>
-  )
-})
+    <div className="text-md whitespace-pre-wrap rounded-lg font-geist text-foreground">
+      {message.conteudo}
+    </div>
+  </div>
+))
 
 AgentMessage.displayName = 'AgentMessage'
 UserMessage.displayName = 'UserMessage'

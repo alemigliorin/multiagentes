@@ -4,8 +4,6 @@ import { ChatArea } from '@/components/chat/ChatArea'
 import { Suspense } from 'react'
 
 export default function Home() {
-  const hasEnvToken = !!process.env.NEXT_PUBLIC_OS_SECURITY_KEY
-  const envToken = process.env.NEXT_PUBLIC_OS_SECURITY_KEY || ''
   return (
     <Suspense
       fallback={
@@ -15,7 +13,7 @@ export default function Home() {
       }
     >
       <div className="flex h-screen bg-background">
-        <Sidebar hasEnvToken={hasEnvToken} envToken={envToken} />
+        <Sidebar />
         <ChatArea />
       </div>
     </Suspense>

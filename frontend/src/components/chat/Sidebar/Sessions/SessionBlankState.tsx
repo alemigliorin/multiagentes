@@ -1,6 +1,4 @@
 import React from 'react'
-import { useStore } from '@/store'
-import { useQueryState } from 'nuqs'
 
 const HistoryBlankStateIcon = () => (
   <svg
@@ -85,36 +83,20 @@ const HistoryBlankStateIcon = () => (
   </svg>
 )
 
-const SessionBlankState = () => {
-  const { selectedEndpoint, isEndpointActive } = useStore()
-  const [agentId] = useQueryState('agent')
-
-  const errorMessage = (() => {
-    switch (true) {
-      case !isEndpointActive:
-        return 'Endpoint is not connected. Please connect the endpoint to see the history.'
-      case !selectedEndpoint:
-        return 'Select an endpoint to see the history.'
-      case !agentId:
-        return 'Select an agent to see the history.'
-      default:
-        return 'No session records yet. Start a conversation to create one.'
-    }
-  })()
-
-  return (
-    <div className="bg-background-secondary/50 mt-1 flex items-center justify-center rounded-lg pb-6 pt-4">
-      <div className="flex flex-col items-center gap-1">
-        <HistoryBlankStateIcon />
-        <div className="flex flex-col items-center gap-2">
-          <h3 className="text-sm font-medium text-primary">No Session found</h3>
-          <p className="max-w-[210px] text-center text-sm text-muted">
-            {errorMessage}
-          </p>
-        </div>
+const SessionBlankState = ({ filtrando = false }: { filtrando?: boolean }) => (
+  <div className="bg-background-secondary/50 mt-1 flex items-center justify-center rounded-lg pb-6 pt-4">
+    <div className="flex flex-col items-center gap-1">
+      <HistoryBlankStateIcon />
+      <div className="flex flex-col items-center gap-2">
+        <h3 className="text-sm font-medium text-primary">Nenhuma conversa</h3>
+        <p className="max-w-[210px] text-center text-sm text-muted">
+          {filtrando
+            ? 'Nenhuma conversa nesta pasta ou busca.'
+            : 'Comece uma conversa para ela aparecer aqui.'}
+        </p>
       </div>
     </div>
-  )
-}
+  </div>
+)
 
 export default SessionBlankState

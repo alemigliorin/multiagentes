@@ -5,9 +5,20 @@ import { toast } from 'sonner'
 import { TextArea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
 import { useStore } from '@/store'
-import useAIChatStreamHandler from '@/hooks/useAIStreamHandler'
-import { useQueryState } from 'nuqs'
-import { Plus, Wrench, Bot, Mic, ArrowUp, ChevronDown, X, Download, ImageIcon } from 'lucide-react'
+import useConversa from '@/hooks/useConversa'
+import { api } from '@/api/v2'
+import type { Midia } from '@/types/v2'
+import {
+  Plus,
+  Wrench,
+  Bot,
+  Mic,
+  ArrowUp,
+  ChevronDown,
+  X,
+  Download,
+  ImageIcon
+} from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,11 +35,8 @@ import {
 } from '@/components/ui/dialog'
 
 const ChatInput = () => {
-  const { mode, chatInputRef, folders, sessionFolders, setSessionFolder } = useStore()
-  const { handleStreamResponse } = useAIChatStreamHandler()
-  const [selectedAgent] = useQueryState('agent')
-  const [teamId] = useQueryState('team')
-  const [sessionId] = useQueryState('session')
+  const { chatInputRef, folders, sessionFolders, setSessionFolder } = useStore()
+  const { conversaId: sessionId, enviar } = useConversa()
   const [inputMessage, setInputMessage] = useState('')
   const isStreaming = useStore((state) => state.isStreaming)
 
@@ -44,7 +52,7 @@ const ChatInput = () => {
 
   // Media Gallery
   const [isMediaGalleryOpen, setIsMediaGalleryOpen] = useState(false)
-  const [mediaFiles, setMediaFiles] = useState<Array<{filename: string, type: string, size: number, created: number, url: string}>>([])
+  const [mediaFiles, setMediaFiles] = useState<Midia[]>([])
   const [isLoadingMedia, setIsLoadingMedia] = useState(false)
 
   const [isToolsMenuOpen, setIsToolsMenuOpen] = useState(false)
@@ -78,10 +86,7 @@ const ChatInput = () => {
       const loadMedia = async () => {
         setIsLoadingMedia(true)
         try {
-          const apiUrl = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_DEFAULT_ENDPOINT || 'http://localhost:8000'
-          const res = await fetch(`${apiUrl}/media/list`)
-          const data = await res.json()
-          setMediaFiles(data.files || [])
+          setMediaFiles(await api.midias())
         } catch {
           toast.error('Erro ao carregar mídias')
         } finally {
@@ -101,38 +106,18 @@ const ChatInput = () => {
     if (selectedTempFile) {
       const toastId = toast.loading(`Analisando ${selectedTempFile.name}...`)
       try {
-        const formData = new FormData()
-        formData.append('file', selectedTempFile)
-        formData.append('save_to_rag', 'false')
-
-        const { createClient } = await import('@/utils/supabase/client')
-        const supabase = createClient()
-        const {
-          data: { session: currentSession }
-        } = await supabase.auth.getSession()
-        const token =
-          currentSession?.access_token || useStore.getState().authToken
-
-        const res = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/upload-pdf`,
-          {
-            method: 'POST',
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-            body: formData
-          }
-        )
-        const data = await res.json()
-        if (data.status === 'success') {
-          messageToSend = `[DOCUMENTO TEMPORÁRIO: ${selectedTempFile.name}]\n${data.extracted_text}\n[FIM DO DOCUMENTO]\n\n${messageToSend}`
-          setSelectedTempFile(null)
-          toast.dismiss(toastId)
-        } else {
-          toast.error(data.error || 'Erro ao ler PDF', { id: toastId })
-          setIsUploadingTemp(false)
-          return
-        }
+        const pdf = await api.extrairPdf(selectedTempFile)
+        const aviso = pdf.truncado
+          ? '\n[Texto cortado: o documento é maior que o limite de uma mensagem.]'
+          : ''
+        messageToSend = `[DOCUMENTO ANEXADO: ${pdf.nome}]\n${pdf.texto}${aviso}\n[FIM DO DOCUMENTO]\n\n${messageToSend}`
+        setSelectedTempFile(null)
+        toast.dismiss(toastId)
       } catch (err) {
-        toast.error('Falha na requisição de upload', { id: toastId })
+        toast.error(
+          `Não foi possível ler o PDF: ${err instanceof Error ? err.message : String(err)}`,
+          { id: toastId }
+        )
         setIsUploadingTemp(false)
         return
       }
@@ -142,7 +127,7 @@ const ChatInput = () => {
     setIsUploadingTemp(false)
     try {
       if (messageToSend.trim() !== '') {
-        await handleStreamResponse(messageToSend)
+        await enviar(messageToSend)
       }
     } catch (error) {
       toast.error(
@@ -155,39 +140,21 @@ const ChatInput = () => {
     const file = e.target.files?.[0]
     if (!file) return
     const toastId = toast.loading(
-      `Enviando ${file.name} para a Base Global (RAG)...`
+      `Indexando ${file.name} na sua base de documentos...`
     )
     try {
-      const formData = new FormData()
-      formData.append('file', file)
-      formData.append('save_to_rag', 'true')
-
-      const { createClient } = await import('@/utils/supabase/client')
-      const supabase = createClient()
-      const {
-        data: { session: currentSession }
-      } = await supabase.auth.getSession()
-      const token =
-        currentSession?.access_token || useStore.getState().authToken
-
-      const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/upload-pdf`,
+      const doc = await api.indexarPdf(file)
+      toast.success(
+        `${doc.nome} indexado: ${doc.paginas} páginas, ${doc.trechos} trechos. O Agente de PDF já pode consultá-lo.`,
         {
-          method: 'POST',
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-          body: formData
+          id: toastId
         }
       )
-      const data = await res.json()
-      if (data.status === 'success') {
-        toast.success('Documento salvo e indexado na base de conhecimento!', {
-          id: toastId
-        })
-      } else {
-        toast.error(data.error || 'Erro ao indexar no RAG', { id: toastId })
-      }
     } catch (err) {
-      toast.error('Erro de conexão com o servidor', { id: toastId })
+      toast.error(
+        `Não foi possível indexar: ${err instanceof Error ? err.message : String(err)}`,
+        { id: toastId }
+      )
     }
     if (ragFileInputRef.current) ragFileInputRef.current.value = ''
   }
@@ -198,43 +165,26 @@ const ChatInput = () => {
       return
     }
     setIsUploadingVideo(true)
-    const toastId = toast.loading(
-      `Enviando ${selectedVideoFile.name} para a pasta de ${videoCreatorName}...`
-    )
+    const toastId = toast.loading(`Transcrevendo ${selectedVideoFile.name}...`)
     try {
-      const formData = new FormData()
-      formData.append('file', selectedVideoFile)
-      formData.append('creator_name', videoCreatorName)
-
-      const { createClient } = await import('@/utils/supabase/client')
-      const supabase = createClient()
-      const {
-        data: { session: currentSession }
-      } = await supabase.auth.getSession()
-      const token =
-        currentSession?.access_token || useStore.getState().authToken
-
-      const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/upload-video`,
+      const resultado = await api.transcrever(
+        videoCreatorName,
+        selectedVideoFile
+      )
+      toast.success(
+        `Roteiro de ${resultado.criador} salvo (${resultado.caracteres} caracteres). O vídeo foi descartado.`,
         {
-          method: 'POST',
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-          body: formData
+          id: toastId
         }
       )
-      const data = await res.json()
-      if (data.status === 'success') {
-        toast.success('Vídeo salvo com sucesso para transcrição futura!', {
-          id: toastId
-        })
-        setIsVideoModalOpen(false)
-        setVideoCreatorName('')
-        setSelectedVideoFile(null)
-      } else {
-        toast.error(data.error || 'Erro ao salvar o vídeo', { id: toastId })
-      }
+      setIsVideoModalOpen(false)
+      setVideoCreatorName('')
+      setSelectedVideoFile(null)
     } catch (err) {
-      toast.error('Erro de conexão ao enviar o vídeo', { id: toastId })
+      toast.error(
+        `Não foi possível transcrever: ${err instanceof Error ? err.message : String(err)}`,
+        { id: toastId }
+      )
     }
     setIsUploadingVideo(false)
     if (videoFileInputRef.current) videoFileInputRef.current.value = ''
@@ -283,7 +233,7 @@ const ChatInput = () => {
               }
             }}
             className="w-full resize-none border-0 bg-transparent p-0 text-sm text-foreground placeholder:text-muted focus:outline-none focus:ring-0"
-            disabled={(mode === 'team' && !teamId) || isUploadingTemp || isStreaming}
+            disabled={isUploadingTemp || isStreaming}
             ref={chatInputRef}
           />
         </div>
@@ -308,7 +258,10 @@ const ChatInput = () => {
               ref={ragFileInputRef}
               onChange={handleRagUpload}
             />
-            <DropdownMenu open={isToolsMenuOpen} onOpenChange={setIsToolsMenuOpen}>
+            <DropdownMenu
+              open={isToolsMenuOpen}
+              onOpenChange={setIsToolsMenuOpen}
+            >
               <DropdownMenuTrigger asChild>
                 <button className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm text-muted outline-none ring-0 transition-colors hover:bg-sidebar-hover hover:text-foreground">
                   <Wrench className="h-3.5 w-3.5" />
@@ -327,7 +280,7 @@ const ChatInput = () => {
                   }}
                 >
                   <Plus className="mr-2 h-3.5 w-3.5" />
-                  Anexar PDF (Temporário)
+                  Anexar PDF a esta mensagem
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   className="cursor-pointer rounded-lg px-3 py-2 text-sm text-foreground hover:bg-sidebar-hover focus:bg-sidebar-hover"
@@ -337,7 +290,7 @@ const ChatInput = () => {
                   }}
                 >
                   <Bot className="mr-2 h-3.5 w-3.5" />
-                  Adicionar ao RAG Global (PDF)
+                  Indexar PDF na base de documentos
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   className="cursor-pointer rounded-lg px-3 py-2 text-sm text-foreground hover:bg-sidebar-hover focus:bg-sidebar-hover"
@@ -348,7 +301,7 @@ const ChatInput = () => {
                   }}
                 >
                   <Mic className="mr-2 h-3.5 w-3.5" />
-                  Upload de Vídeo (Transcrição)
+                  Transcrever vídeo de criador
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   className="cursor-pointer rounded-lg px-3 py-2 text-sm text-foreground hover:bg-sidebar-hover focus:bg-sidebar-hover"
@@ -359,7 +312,7 @@ const ChatInput = () => {
                   }}
                 >
                   <Download className="mr-2 h-3.5 w-3.5" />
-                  Download de Mídia (Imagens/Vídeos)
+                  Minhas imagens e vídeos
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -401,13 +354,10 @@ const ChatInput = () => {
             {/* Send button */}
             <Button
               onClick={handleSubmit}
-            disabled={
-              ((mode === 'team' && !teamId) ||
-                !inputMessage.trim() ||
-                isStreaming ||
-                isUploadingTemp) &&
-              !selectedTempFile
-            }
+              disabled={
+                (!inputMessage.trim() || isStreaming || isUploadingTemp) &&
+                !selectedTempFile
+              }
               size="icon"
               className="hover:bg-brand/90 h-8 w-8 rounded-lg bg-brand text-white transition-all disabled:opacity-30"
             >
@@ -422,11 +372,11 @@ const ChatInput = () => {
         <DialogContent className="z-50 rounded-xl border-border bg-card shadow-xl sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-lg text-foreground">
-              Upload de Vídeo
+              Transcrever vídeo de criador
             </DialogTitle>
             <DialogDescription className="text-sm text-muted-foreground">
-              Selecione o vídeo e especifique o nome do criador para adicioná-lo
-              à pasta do repositório.
+              O vídeo é transcrito e só o texto fica na base de roteiros do
+              Copywriter. Até 25 MB; o arquivo não é guardado.
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-5 py-4">
@@ -448,7 +398,7 @@ const ChatInput = () => {
               </label>
               <input
                 type="file"
-                accept=".mp4,.mov,.webm,.avi"
+                accept=".mp4,.mp3,.m4a,.wav,.webm,.ogg,.mpeg,.mpga"
                 ref={videoFileInputRef}
                 onChange={(e) =>
                   setSelectedVideoFile(e.target.files?.[0] || null)
@@ -472,7 +422,7 @@ const ChatInput = () => {
               onClick={handleVideoSubmit}
               className="hover:bg-brand/90 h-9 bg-brand text-sm text-white"
             >
-              {isUploadingVideo ? 'Enviando...' : 'Fazer Upload'}
+              {isUploadingVideo ? 'Transcrevendo...' : 'Transcrever'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -480,14 +430,15 @@ const ChatInput = () => {
 
       {/* Media Gallery Modal */}
       <Dialog open={isMediaGalleryOpen} onOpenChange={setIsMediaGalleryOpen}>
-        <DialogContent className="z-50 rounded-xl border-border bg-card shadow-xl sm:max-w-2xl max-h-[80vh] overflow-y-auto">
+        <DialogContent className="z-50 max-h-[80vh] overflow-y-auto rounded-xl border-border bg-card shadow-xl sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-lg text-foreground">
               <ImageIcon className="h-5 w-5" />
-              Mídia Gerada
+              Minhas imagens e vídeos
             </DialogTitle>
             <DialogDescription className="text-sm text-muted-foreground">
-              Imagens e vídeos gerados pelos agentes. Clique para baixar.
+              Gerados pelo Criador de Mídia. Os links valem por 7 dias e são
+              renovados a cada abertura.
             </DialogDescription>
           </DialogHeader>
           <div className="py-4">
@@ -508,49 +459,65 @@ const ChatInput = () => {
             ) : (
               <div className="grid grid-cols-2 gap-4">
                 {mediaFiles.map((file) => {
-                  const fullUrl = file.url
-                  const sizeKb = (file.size / 1024).toFixed(1)
-                  const date = new Date(file.created * 1000).toLocaleString('pt-BR')
+                  const fullUrl = file.url || undefined
+                  const date = new Date(file.criada_em).toLocaleString('pt-BR')
+                  const situacao =
+                    file.estado === 'pronta'
+                      ? date
+                      : file.estado === 'processando'
+                        ? 'Em produção'
+                        : `Falhou: ${file.erro || ''}`
 
                   return (
                     <div
-                      key={file.filename}
-                      className="group relative flex flex-col gap-2 rounded-lg border border-border bg-background-secondary/30 p-2"
+                      key={file.midia_id}
+                      className="bg-background-secondary/30 group relative flex flex-col gap-2 rounded-lg border border-border p-2"
                     >
-                      {file.type === 'image' ? (
+                      {file.tipo === 'imagem' && fullUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={fullUrl}
-                          alt={file.filename}
+                          alt={file.prompt}
                           className="h-36 w-full rounded-md object-cover"
                           onError={(e) => {
                             e.currentTarget.style.display = 'none'
                           }}
                         />
+                      ) : file.tipo === 'video' && fullUrl ? (
+                        <video
+                          src={fullUrl}
+                          controls
+                          className="h-36 w-full rounded-md bg-black object-contain"
+                        />
                       ) : (
                         <div className="flex h-36 items-center justify-center rounded-md bg-background-secondary">
-                          <p className="text-xs text-muted">🎬 Vídeo</p>
+                          <p className="text-xs text-muted">
+                            {file.tipo === 'video' ? 'Vídeo' : 'Imagem'}
+                          </p>
                         </div>
                       )}
                       <div className="flex items-center justify-between gap-1">
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-medium text-foreground">
-                            {file.filename}
+                          <p
+                            className="truncate text-xs font-medium text-foreground"
+                            title={file.prompt}
+                          >
+                            {file.prompt}
                           </p>
-                          <p className="text-[10px] text-muted">
-                            {sizeKb} KB • {date}
-                          </p>
+                          <p className="text-[10px] text-muted">{situacao}</p>
                         </div>
-                        <a
-                          href={fullUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          download
-                          className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md bg-accent text-primary transition-colors hover:bg-accent/80"
-                          title="Baixar"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                        </a>
+                        {fullUrl && (
+                          <a
+                            href={fullUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            download
+                            className="hover:bg-accent/80 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md bg-accent text-primary transition-colors"
+                            title="Baixar"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                          </a>
+                        )}
                       </div>
                     </div>
                   )

@@ -1,12 +1,7 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 
-import {
-  AgentDetails,
-  SessionEntry,
-  TeamDetails,
-  type ChatMessage
-} from '@/types/os'
+import type { Conversa, Mensagem } from '@/types/v2'
 
 export interface ProjectFolder {
   id: string
@@ -17,59 +12,30 @@ export interface ProjectFolder {
 interface Store {
   hydrated: boolean
   setHydrated: () => void
-  streamingErrorMessage: string
-  setStreamingErrorMessage: (streamingErrorMessage: string) => void
-  endpoints: {
-    endpoint: string
-    id__endpoint: string
-  }[]
-  setEndpoints: (
-    endpoints: {
-      endpoint: string
-      id__endpoint: string
-    }[]
-  ) => void
   isStreaming: boolean
   setIsStreaming: (isStreaming: boolean) => void
-  isEndpointActive: boolean
-  setIsEndpointActive: (isActive: boolean) => void
-  isEndpointLoading: boolean
-  setIsEndpointLoading: (isLoading: boolean) => void
-  messages: ChatMessage[]
+  messages: Mensagem[]
   setMessages: (
-    messages: ChatMessage[] | ((prevMessages: ChatMessage[]) => ChatMessage[])
+    messages: Mensagem[] | ((anteriores: Mensagem[]) => Mensagem[])
   ) => void
   chatInputRef: React.RefObject<HTMLTextAreaElement | null>
-  selectedEndpoint: string
-  setSelectedEndpoint: (selectedEndpoint: string) => void
-  authToken: string
-  setAuthToken: (authToken: string) => void
-  agents: AgentDetails[]
-  setAgents: (agents: AgentDetails[]) => void
-  teams: TeamDetails[]
-  setTeams: (teams: TeamDetails[]) => void
   selectedModel: string
   setSelectedModel: (model: string) => void
-  mode: 'agent' | 'team'
-  setMode: (mode: 'agent' | 'team') => void
-  sessionsData: SessionEntry[] | null
-  setSessionsData: (
-    sessionsData:
-      | SessionEntry[]
-      | ((prevSessions: SessionEntry[] | null) => SessionEntry[] | null)
+  conversas: Conversa[] | null
+  setConversas: (
+    conversas:
+      | Conversa[]
+      | null
+      | ((anteriores: Conversa[] | null) => Conversa[] | null)
   ) => void
-  isSessionsLoading: boolean
-  setIsSessionsLoading: (isSessionsLoading: boolean) => void
 
-  // Folder Management State
+  // Pastas de projeto (só no navegador)
   folders: ProjectFolder[]
   setFolders: (folders: ProjectFolder[]) => void
   addFolder: (folder: ProjectFolder) => void
   deleteFolder: (folderId: string) => void
-
-  sessionFolders: Record<string, string> // Mapeia session_id -> folder_id
-  setSessionFolder: (sessionId: string, folderId: string | null) => void // null para remover da pasta
-
+  sessionFolders: Record<string, string> // conversa_id -> folder_id
+  setSessionFolder: (sessionId: string, folderId: string | null) => void
   activeFolderId: string | null
   setActiveFolderId: (folderId: string | null) => void
 
@@ -82,19 +48,8 @@ export const useStore = create<Store>()(
     (set) => ({
       hydrated: false,
       setHydrated: () => set({ hydrated: true }),
-      streamingErrorMessage: '',
-      setStreamingErrorMessage: (streamingErrorMessage) =>
-        set(() => ({ streamingErrorMessage })),
-      endpoints: [],
-      setEndpoints: (endpoints) => set(() => ({ endpoints })),
       isStreaming: false,
-      setIsStreaming: (isStreaming) => set(() => ({ isStreaming })),
-      isEndpointActive: false,
-      setIsEndpointActive: (isActive) =>
-        set(() => ({ isEndpointActive: isActive })),
-      isEndpointLoading: true,
-      setIsEndpointLoading: (isLoading) =>
-        set(() => ({ isEndpointLoading: isLoading })),
+      setIsStreaming: (isStreaming) => set({ isStreaming }),
       messages: [],
       setMessages: (messages) =>
         set((state) => ({
@@ -102,77 +57,45 @@ export const useStore = create<Store>()(
             typeof messages === 'function' ? messages(state.messages) : messages
         })),
       chatInputRef: { current: null },
-      selectedEndpoint:
-        process.env.NEXT_PUBLIC_API_URL ||
-        process.env.NEXT_PUBLIC_DEFAULT_ENDPOINT ||
-        'http://localhost:8000',
-      setSelectedEndpoint: (selectedEndpoint) =>
-        set(() => ({ selectedEndpoint })),
-      authToken: '',
-      setAuthToken: (authToken) => set(() => ({ authToken })),
-      agents: [],
-      setAgents: (agents) => set({ agents }),
-      teams: [],
-      setTeams: (teams) => set({ teams }),
       selectedModel: '',
-      setSelectedModel: (selectedModel) => set(() => ({ selectedModel })),
-      mode: 'agent',
-      setMode: (mode) => set(() => ({ mode })),
-      sessionsData: null,
-      setSessionsData: (sessionsData) =>
+      setSelectedModel: (selectedModel) => set({ selectedModel }),
+      conversas: null,
+      setConversas: (conversas) =>
         set((state) => ({
-          sessionsData:
-            typeof sessionsData === 'function'
-              ? sessionsData(state.sessionsData)
-              : sessionsData
+          conversas:
+            typeof conversas === 'function'
+              ? conversas(state.conversas)
+              : conversas
         })),
-      isSessionsLoading: false,
-      setIsSessionsLoading: (isSessionsLoading) =>
-        set(() => ({ isSessionsLoading })),
 
-      // Folder Management implementation
       folders: [],
-      setFolders: (folders) => set(() => ({ folders })),
+      setFolders: (folders) => set({ folders }),
       addFolder: (folder) =>
         set((state) => ({ folders: [...state.folders, folder] })),
       deleteFolder: (folderId) =>
-        set((state) => {
-          // Remove a pasta
-          const newFolders = state.folders.filter((f) => f.id !== folderId)
-
-          // Remove vínculos das sessões com essa pasta
-          const newSessionFolders = { ...state.sessionFolders }
-          Object.keys(newSessionFolders).forEach((key) => {
-            if (newSessionFolders[key] === folderId) {
-              delete newSessionFolders[key]
-            }
-          })
-
-          return {
-            folders: newFolders,
-            sessionFolders: newSessionFolders,
-            activeFolderId:
-              state.activeFolderId === folderId ? null : state.activeFolderId
-          }
-        }),
-
+        set((state) => ({
+          folders: state.folders.filter((f) => f.id !== folderId),
+          sessionFolders: Object.fromEntries(
+            Object.entries(state.sessionFolders).filter(
+              ([, f]) => f !== folderId
+            )
+          ),
+          activeFolderId:
+            state.activeFolderId === folderId ? null : state.activeFolderId
+        })),
       sessionFolders: {},
       setSessionFolder: (sessionId, folderId) =>
         set((state) => {
-          const newSessionFolders = { ...state.sessionFolders }
-          if (folderId === null) {
-            delete newSessionFolders[sessionId]
-          } else {
-            newSessionFolders[sessionId] = folderId
-          }
-          return { sessionFolders: newSessionFolders }
+          const sessionFolders = { ...state.sessionFolders }
+          if (folderId === null) delete sessionFolders[sessionId]
+          else sessionFolders[sessionId] = folderId
+          return { sessionFolders }
         }),
-
       activeFolderId: null,
-      setActiveFolderId: (activeFolderId) => set(() => ({ activeFolderId })),
+      setActiveFolderId: (activeFolderId) => set({ activeFolderId }),
 
       searchQuery: '',
-      setSearchQuery: (searchQuery) => set(() => ({ searchQuery }))
+      setSearchQuery: (searchQuery) => set({ searchQuery })
     }),
     {
       name: 'endpoint-storage',

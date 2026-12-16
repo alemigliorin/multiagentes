@@ -1,11 +1,10 @@
 'use client'
 
 import { Button } from '@/components/ui/button'
-import useChatActions from '@/hooks/useChatActions'
+import useConversa from '@/hooks/useConversa'
 import { useStore } from '@/store'
 import { motion, AnimatePresence } from 'framer-motion'
 import React, { useState, useEffect, useRef } from 'react'
-import { useQueryState } from 'nuqs'
 import {
   PanelLeftClose,
   PanelLeft,
@@ -22,7 +21,6 @@ import ExpertsList from './ExpertsList'
 import Sessions from './Sessions'
 import ModelSelector from './ModelSelector'
 
-
 const SidebarHeader = () => (
   <div className="flex items-center gap-2.5 px-1">
     <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-sm font-bold text-white">
@@ -34,32 +32,28 @@ const SidebarHeader = () => (
   </div>
 )
 
-const Sidebar = ({
-  hasEnvToken,
-  envToken
-}: {
-  hasEnvToken?: boolean
-  envToken?: string
-}) => {
+const Sidebar = () => {
   const [isCollapsed, setIsCollapsed] = useState(false)
   const [isChatsCollapsed, setIsChatsCollapsed] = useState(false)
   const prevCollapsedRef = useRef(false)
-  const [agentId, setAgentId] = useQueryState('agent')
-  const [teamId, setTeamId] = useQueryState('team')
-  const { clearChat, focusChatInput, initialize } = useChatActions()
-  const { messages, selectedEndpoint, hydrated, mode } = useStore()
+  const { conversaId, carregarConversas, abrir, nova } = useConversa()
+  const { messages, hydrated } = useStore()
   const [isMounted, setIsMounted] = useState(false)
   const { theme, setTheme } = useTheme()
 
   useEffect(() => {
     setIsMounted(true)
-    if (hydrated) initialize()
-  }, [selectedEndpoint, initialize, hydrated, mode])
+  }, [])
 
-  const handleNewChat = () => {
-    clearChat()
-    focusChatInput()
-  }
+  // Ao abrir a página: lista as conversas e, se a URL já indica uma, carrega o histórico dela
+  useEffect(() => {
+    if (!hydrated) return
+    carregarConversas()
+    if (conversaId) abrir(conversaId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated])
+
+  const handleNewChat = () => nova()
 
   const handleModelSelectorOpenChange = (open: boolean) => {
     if (open) {

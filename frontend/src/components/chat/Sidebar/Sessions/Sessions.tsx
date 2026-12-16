@@ -1,192 +1,67 @@
 'use client'
 
-import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useQueryState } from 'nuqs'
+import { FC, useMemo } from 'react'
 
 import { useStore } from '@/store'
-import useSessionLoader from '@/hooks/useSessionLoader'
+import useConversa from '@/hooks/useConversa'
 
 import SessionItem from './SessionItem'
 import SessionBlankState from './SessionBlankState'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 
-interface SkeletonListProps {
-  skeletonCount: number
-}
-const SkeletonList: FC<SkeletonListProps> = ({ skeletonCount }) => {
-  const list = useMemo(
-    () => Array.from({ length: skeletonCount }, (_, i) => i),
-    [skeletonCount]
-  )
-
-  return list.map((k, idx) => (
+const SkeletonList: FC<{ skeletonCount: number }> = ({ skeletonCount }) =>
+  Array.from({ length: skeletonCount }, (_, idx) => (
     <Skeleton
-      key={k}
+      key={idx}
       className={cn(
         'mb-1 h-11 rounded-lg px-3 py-2',
         idx > 0 && 'bg-background-secondary'
       )}
     />
   ))
-}
 
 const Sessions = () => {
-  const [agentId] = useQueryState('agent', {
-    parse: (v: string | null) => v || undefined,
-    history: 'push'
-  })
-  const [teamId] = useQueryState('team')
-  const [sessionId] = useQueryState('session')
-  const [dbId] = useQueryState('db_id')
+  const { conversas, activeFolderId, sessionFolders, searchQuery } = useStore()
+  const { conversaId } = useConversa()
 
-  const {
-    selectedEndpoint,
-    mode,
-    isEndpointActive,
-    isEndpointLoading,
-    hydrated,
-    sessionsData,
-    setSessionsData,
-    isSessionsLoading,
-    activeFolderId,
-    sessionFolders,
-    searchQuery
-  } = useStore()
-
-  const [isScrolling, setIsScrolling] = useState(false)
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
-    null
-  )
-
-  const { getSessions, getSession } = useSessionLoader()
-  const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout>>(null)
-
-  const handleScroll = () => {
-    setIsScrolling(true)
-
-    if (scrollTimeoutRef.current) {
-      clearTimeout(scrollTimeoutRef.current)
-    }
-
-    scrollTimeoutRef.current = setTimeout(() => {
-      setIsScrolling(false)
-    }, 1500)
-  }
-
-  // Cleanup the scroll timeout when component unmounts
-  useEffect(() => {
-    return () => {
-      if (scrollTimeoutRef.current) {
-        clearTimeout(scrollTimeoutRef.current)
-      }
-    }
-  }, [])
-
-  useEffect(() => {
-    if (hydrated && sessionId && selectedEndpoint && (agentId || teamId)) {
-      const entityType = agentId ? 'agent' : 'team'
-      getSession({ entityType, agentId, teamId, dbId }, sessionId)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, sessionId, selectedEndpoint, agentId, teamId, dbId])
-
-  useEffect(() => {
-    if (!selectedEndpoint || isEndpointLoading) return
-    if (!(agentId || teamId || dbId)) {
-      setSessionsData([])
-      return
-    }
-    setSessionsData([])
-    getSessions({
-      entityType: mode,
-      agentId,
-      teamId,
-      dbId
-    })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    selectedEndpoint,
-    agentId,
-    teamId,
-    mode,
-    isEndpointLoading,
-    getSessions,
-    dbId
-  ])
-
-  useEffect(() => {
-    if (sessionId) setSelectedSessionId(sessionId)
-  }, [sessionId])
-
-  const handleSessionClick = useCallback(
-    (id: string) => () => setSelectedSessionId(id),
-    []
-  )
-
-  const filteredSessions = useMemo(() => {
-    if (!sessionsData) return []
-
-    let result = sessionsData
-
-    if (activeFolderId !== null) {
-      result = result.filter(
-        (session) => sessionFolders[session.session_id] === activeFolderId
+  const filtradas = useMemo(() => {
+    let resultado = conversas || []
+    if (activeFolderId !== null)
+      resultado = resultado.filter(
+        (c) => sessionFolders[c.conversa_id] === activeFolderId
       )
-    }
-
-    if (searchQuery && searchQuery.trim() !== '') {
-      const query = searchQuery.toLowerCase().trim()
-      result = result.filter((session) =>
-        session.session_name?.toLowerCase().includes(query)
+    const busca = searchQuery.toLowerCase().trim()
+    if (busca)
+      resultado = resultado.filter((c) =>
+        c.titulo.toLowerCase().includes(busca)
       )
-    }
+    return resultado
+  }, [conversas, activeFolderId, sessionFolders, searchQuery])
 
-    return result
-  }, [sessionsData, activeFolderId, sessionFolders, searchQuery])
-
-  if (isSessionsLoading || isEndpointLoading) {
+  if (conversas === null) {
     return (
       <div className="w-full">
-        <div className="h-[calc(100vh-325px)] w-full overflow-y-auto">
-          <SkeletonList skeletonCount={5} />
-        </div>
+        <SkeletonList skeletonCount={5} />
       </div>
     )
   }
 
   return (
-    <div className="w-full">
-      <div
-        className={`h-[calc(100vh-345px)] overflow-y-auto font-geist transition-all duration-300 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar]:transition-opacity [&::-webkit-scrollbar]:duration-300 ${
-          isScrolling
-            ? '[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-background [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar]:opacity-0'
-            : '[&::-webkit-scrollbar]:opacity-100'
-        }`}
-        onScroll={handleScroll}
-        onMouseOver={() => setIsScrolling(true)}
-        onMouseLeave={handleScroll}
-      >
-        {!isEndpointActive ||
-        (!isSessionsLoading &&
-          (!filteredSessions || filteredSessions.length === 0)) ? (
-          <SessionBlankState />
-        ) : (
-          <div className="flex flex-col gap-y-1 pr-1">
-            {filteredSessions.map((entry, idx) => (
-              <SessionItem
-                key={`${entry?.session_id}-${idx}`}
-                currentSessionId={selectedSessionId}
-                isSelected={selectedSessionId === entry?.session_id}
-                onSessionClick={handleSessionClick(entry?.session_id)}
-                session_name={entry?.session_name ?? '-'}
-                session_id={entry?.session_id}
-                created_at={entry?.created_at}
-              />
-            ))}
-          </div>
-        )}
-      </div>
+    <div className="h-[calc(100vh-345px)] w-full overflow-y-auto font-geist [&::-webkit-scrollbar]:w-1">
+      {filtradas.length === 0 ? (
+        <SessionBlankState filtrando={conversas.length > 0} />
+      ) : (
+        <div className="flex flex-col gap-y-1 pr-1">
+          {filtradas.map((conversa) => (
+            <SessionItem
+              key={conversa.conversa_id}
+              conversa={conversa}
+              isSelected={conversaId === conversa.conversa_id}
+            />
+          ))}
+        </div>
+      )}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Settings } from 'lucide-react'
 import {
   DropdownMenu,
@@ -11,81 +11,54 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { api } from '@/api/v2'
 import { useStore } from '@/store'
 
-const MODEL_GROUPS = [
-  {
-    provider: 'OpenAI',
-    models: [
-      { id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini' },
-      { id: 'gpt-5.4-nano', label: 'GPT-5.4 Nano' },
-      { id: 'gpt-4o', label: 'GPT-4o' },
-      { id: 'gpt-4o-mini', label: 'GPT-4o Mini' }
-    ]
-  },
-  {
-    provider: 'Anthropic',
-    models: [
-      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
-      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
-      { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' },
-      { id: 'claude-haiku-4-5-20251001', label: 'Claude Haiku 4.5' }
-    ]
-  },
-  {
-    provider: 'Google',
-    models: [{ id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' }]
-  },
-  {
-    provider: 'Groq',
-    models: [{ id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B' }]
-  },
-  {
-    provider: 'DeepSeek',
-    models: [{ id: 'deepseek-chat', label: 'DeepSeek Chat' }]
-  }
+const FORNECEDORES: [string, (id: string) => boolean][] = [
+  ['OpenAI', (id) => id.startsWith('gpt')],
+  ['Anthropic', (id) => id.startsWith('claude')]
 ]
 
-const DEFAULT_MODEL = 'gpt-5.4-mini'
+const fornecedor = (id: string) =>
+  FORNECEDORES.find(([, pertence]) => pertence(id))?.[0] || 'Outros'
+
+const rotulo = (id: string) =>
+  id
+    .replace(/^gpt-/, 'GPT-')
+    .replace(/^claude-/, 'Claude ')
+    .replace(/-(\d+)-(\d+)$/, ' $1.$2')
+    .replace(/-/g, ' ')
+    .replace(
+      /\b(mini|nano|sonnet|haiku|opus)\b/g,
+      (p) => p[0].toUpperCase() + p.slice(1)
+    )
 
 interface ModelSelectorProps {
   onOpenChange?: (open: boolean) => void
 }
 
+/** Modelo usado pelo orquestrador nas próximas mensagens; a lista vem do backend (GET /v2/modelos). */
 const ModelSelector = ({ onOpenChange }: ModelSelectorProps) => {
-  const { selectedModel, setSelectedModel, selectedEndpoint } = useStore()
-  const activeModel = selectedModel || DEFAULT_MODEL
+  const { selectedModel, setSelectedModel } = useStore()
+  const [modelos, setModelos] = useState<string[]>([])
+  const [padrao, setPadrao] = useState('')
 
-  // Sincroniza com o backend ao montar — garante que o frontend reflita
-  // o modelo atual do orquestrador (ex: após restart do servidor)
   useEffect(() => {
-    fetch(`${selectedEndpoint}/api/config/model`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.model && !selectedModel) {
-          setSelectedModel(data.model)
-        }
+    api
+      .modelos()
+      .then(({ padrao, modelos }) => {
+        setModelos(modelos)
+        setPadrao(padrao)
+        if (selectedModel && !modelos.includes(selectedModel))
+          setSelectedModel('')
       })
-      .catch(() => {
-        // Backend indisponível — mantém o valor do localStorage
-      })
-  }, [selectedEndpoint]) // eslint-disable-line react-hooks/exhaustive-deps
+      .catch(() => setModelos([]))
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleModelChange = async (modelId: string) => {
-    setSelectedModel(modelId) // atualiza UI imediatamente
-
-    try {
-      const res = await fetch(
-        `${selectedEndpoint}/api/config/model?model_id=${encodeURIComponent(modelId)}`,
-        { method: 'POST' }
-      )
-      if (!res.ok) {
-        console.error('Falha ao atualizar modelo no backend:', await res.text())
-      }
-    } catch (err) {
-      console.error('Erro ao comunicar com o backend:', err)
-    }
-  }
+  const grupos = modelos.reduce<Record<string, string[]>>((acc, id) => {
+    ;(acc[fornecedor(id)] ||= []).push(id)
+    return acc
+  }, {})
 
   return (
     <DropdownMenu onOpenChange={onOpenChange}>
@@ -102,16 +75,29 @@ const ModelSelector = ({ onOpenChange }: ModelSelectorProps) => {
           Modelo do Orquestrador
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup value={activeModel} onValueChange={handleModelChange}>
-          {MODEL_GROUPS.map((group, i) => (
-            <div key={group.provider}>
+        {modelos.length === 0 && (
+          <p className="px-2 py-1.5 text-xs text-muted">
+            Servidor indisponível
+          </p>
+        )}
+        <DropdownMenuRadioGroup
+          value={selectedModel || padrao}
+          onValueChange={setSelectedModel}
+        >
+          {Object.entries(grupos).map(([nome, ids], i) => (
+            <div key={nome}>
               {i > 0 && <DropdownMenuSeparator />}
               <DropdownMenuLabel className="text-xs text-muted">
-                {group.provider}
+                {nome}
               </DropdownMenuLabel>
-              {group.models.map((model) => (
-                <DropdownMenuRadioItem key={model.id} value={model.id}>
-                  {model.label}
+              {ids.map((id) => (
+                <DropdownMenuRadioItem key={id} value={id}>
+                  {rotulo(id)}
+                  {id === padrao && (
+                    <span className="ml-1 text-[10px] text-muted">
+                      (padrão)
+                    </span>
+                  )}
                 </DropdownMenuRadioItem>
               ))}
             </div>
