@@ -13,6 +13,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from api_v2.conversas import ConversasPostgres
+from dados.transcricoes import TranscricoesPostgres
 
 SCHEMA = "langgraph"
 
@@ -21,6 +22,7 @@ SCHEMA = "langgraph"
 class Banco:
     memoria: AsyncPostgresSaver
     conversas: ConversasPostgres
+    transcricoes: TranscricoesPostgres
 
 
 async def _usar_schema(conn: AsyncConnection) -> None:
@@ -43,6 +45,16 @@ async def abrir_banco(db_url: str) -> AsyncIterator[Banco]:
     async with pool:
         memoria = AsyncPostgresSaver(pool)
         await memoria.setup()
-        conversas = ConversasPostgres(pool, SCHEMA)
-        await conversas.preparar()
-        yield Banco(memoria=memoria, conversas=conversas)
+        banco = Banco(memoria=memoria, conversas=ConversasPostgres(pool), transcricoes=TranscricoesPostgres(pool))
+        for repositorio in (banco.conversas, banco.transcricoes):
+            await repositorio.preparar()
+        await _ligar_rls(pool)
+        yield banco
+
+
+async def _ligar_rls(pool: AsyncConnectionPool) -> None:
+    """RLS em todas as tabelas do schema, sem políticas: só o dono (o backend) acessa; a chave pública do navegador não."""
+    async with pool.connection() as conn:
+        tabelas = await conn.execute("select tablename from pg_tables where schemaname = %s", (SCHEMA,))
+        for linha in await tabelas.fetchall():
+            await conn.execute(f'alter table "{SCHEMA}"."{linha["tablename"]}" enable row level security')

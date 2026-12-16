@@ -92,10 +92,17 @@ backend/
 │   ├── modelos.py              # MODELOS aceitos (OpenAI/Anthropic) e obter_modelo(id)
 │   ├── memoria.py              # Abre o banco: checkpointer + registro de conversas (schema `langgraph`)
 │   ├── prompts.py              # Lê os prompts de backend/prompts/
-│   ├── ferramentas/busca.py    # busca_rapida / busca_profunda (Tavily → DuckDuckGo)
+│   ├── contexto.py             # Contexto de cada execução (usuário, modelo)
+│   ├── equipe.py               # EQUIPE: especialistas, descrições de delegação e ferramentas de cada um
+│   ├── ferramentas/
+│   │   ├── busca.py            # busca_rapida / busca_profunda (Tavily → DuckDuckGo)
+│   │   └── transcricoes.py     # listar_criadores / roteiros_do_criador (Copywriter)
 │   ├── especialistas/
-│   │   └── pesquisador.py      # Agente com as ferramentas de busca
-│   └── orquestrador.py         # Agente principal; especialistas entram como ferramentas
+│   │   ├── base.py             # criar_especialista e ferramenta_de_delegacao (acionar_<nome>)
+│   │   └── pesquisador.py
+│   └── orquestrador.py         # Agente principal; uma ferramenta acionar_<nome> por especialista
+├── dados/
+│   └── transcricoes.py         # Tabela langgraph.transcricoes (roteiros de criadores, por usuário)
 ├── api_v2/
 │   ├── autenticacao.py         # Valida o token do Supabase (ES256, chaves públicas via JWKS)
 │   ├── conversas.py            # Tabela langgraph.conversas: dono, título e datas
@@ -105,7 +112,8 @@ backend/
 
 **Como funciona:**
 - Orquestrador e especialistas são agentes do LangChain 1.x (`create_agent`), compilados como grafos do LangGraph.
-- Cada especialista é exposto ao orquestrador como uma ferramenta assíncrona (`acionar_pesquisador`). O especialista é criado uma vez e reaproveitado; não guarda memória própria, recebe só a tarefa.
+- Cada especialista de `grafo/equipe.py` é exposto ao orquestrador como uma ferramenta assíncrona `acionar_<nome>`. O especialista é criado uma vez e reaproveitado; não guarda memória própria, recebe só a tarefa (o orquestrador inclui nela o contexto necessário) e o mesmo `Contexto`, para que as ferramentas saibam de qual usuário são os dados.
+- Para adicionar um especialista: crie `prompts/<nome>.md` e uma entrada em `EQUIPE` com rótulo, descrição de delegação e ferramentas.
 - A memória da conversa é do orquestrador: o checkpointer grava o estado a cada passo, identificado pelo `thread_id` = `<id do usuário>:<conversa_id>`. Como o id do usuário vem do token, um usuário nunca alcança a memória de outro, mesmo conhecendo o `conversa_id`.
 - As tabelas ficam no schema `langgraph`, separadas das do Agno (`ai`), com RLS ligado e sem políticas: só o dono das tabelas (o backend) acessa; a chave pública do navegador não.
 - **Autenticação:** o Supabase deste projeto assina os tokens com chave assimétrica (ES256). O backend baixa as chaves públicas do JWKS uma vez por hora e valida localmente assinatura, validade, emissor (o projeto) e público (`authenticated`), sem chamar o Supabase a cada pedido. Um logout só invalida o token quando ele expira (até 1 hora).

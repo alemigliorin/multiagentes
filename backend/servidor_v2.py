@@ -17,6 +17,7 @@ from api_v2.autenticacao import Usuario, VerificadorToken, usuario_atual
 from api_v2.limites import LimitadorUso, LimiteExcedido
 from config.cors import parse_allowed_origins
 from config.settings import settings
+from grafo.equipe import Servicos
 from grafo.memoria import abrir_banco
 from grafo.modelos import MODELOS, ModeloInvalido, validar_modelo
 from grafo.orquestrador import Contexto, criar_orquestrador
@@ -77,7 +78,7 @@ def criar_app(grafo=None, conversas=None, verificador: VerificadorToken | None =
             yield
             return
         async with abrir_banco(settings.SUPABASE_DB_URL) as banco:
-            app.state.grafo = criar_orquestrador(checkpointer=banco.memoria)
+            app.state.grafo = criar_orquestrador(checkpointer=banco.memoria, servicos=Servicos(transcricoes=banco.transcricoes))
             app.state.conversas = banco.conversas
             yield
 

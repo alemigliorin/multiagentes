@@ -111,6 +111,12 @@ uv run servidor_v2.py                     # API v2 em http://127.0.0.1:8001
 uv run python -m scripts.conversar_v2     # chat de terminal (outra aba); pede e-mail e senha da sua conta
 ```
 
+Para levar as transcrições antigas (`backend/transcricoes.json`) para o banco, como dados da sua conta (pode repetir sem duplicar):
+
+```bash
+uv run python -m scripts.migracoes.importar_transcricoes --email voce@exemplo.com
+```
+
 A API v2 exige login: o chat de terminal faz o login no Supabase Auth com a sua conta e envia o token. A senha não é exibida nem gravada.
 
 Na primeira subida o servidor cria o schema `langgraph` no Postgres do Supabase e as tabelas do checkpointer (idempotente). Usa a mesma `SUPABASE_DB_URL` do backend atual.

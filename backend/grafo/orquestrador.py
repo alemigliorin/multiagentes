@@ -1,35 +1,29 @@
 """Orquestrador: recebe a mensagem, delega aos especialistas (ferramentas) e consolida a resposta."""
 
-import logging
-from dataclasses import dataclass
-
 from langchain.agents import create_agent
 from langchain.agents.middleware import ModelRequest, wrap_model_call
-from langchain.tools import ToolRuntime, tool
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage
 from langgraph.types import Checkpointer
 
 from config.settings import settings
-from grafo.especialistas.pesquisador import criar_pesquisador
+from grafo.contexto import Contexto
+from grafo.equipe import EQUIPE, Servicos, criar_equipe
+from grafo.especialistas.base import ferramenta_de_delegacao
 from grafo.modelos import obter_modelo
 from grafo.prompts import ler_prompt
 
-log = logging.getLogger(__name__)
+__all__ = ["Contexto", "criar_orquestrador"]
 
-AVISO_PROTOTIPO = """
+
+def _aviso_equipe() -> str:
+    nomes = ", ".join(f"**{e.rotulo}** (`acionar_{e.nome}`)" for e in EQUIPE)
+    return f"""
 
 ## Equipe disponível nesta versão
-Por enquanto só o **Pesquisador** está disponível (ferramenta `acionar_pesquisador`). Para pedidos que exigiriam outro especialista, responda você mesmo da melhor forma e avise que o especialista ainda não está disponível.
+Ferramentas de delegação disponíveis: {nomes}. Se um pedido exigir um especialista que não está nesta lista, responda você mesmo da melhor forma e avise que ele ainda não está disponível.
+Os especialistas não guardam memória entre chamadas: inclua na tarefa todo o contexto da conversa de que eles precisam.
+Nunca invente dados que só os especialistas têm (base de roteiros, documentos internos, mídias): acione o especialista responsável.
 """
-
-
-@dataclass
-class Contexto:
-    """Dados de cada execução: quem pediu e qual modelo o orquestrador deve usar."""
-
-    usuario_id: str = "dev"
-    modelo: str | None = None
 
 
 @wrap_model_call
@@ -40,26 +34,23 @@ async def escolher_modelo(request: ModelRequest, handler):
     return await handler(request)
 
 
-def criar_orquestrador(checkpointer: Checkpointer = None, modelo: BaseChatModel | None = None, pesquisador=None):
-    pesquisador = pesquisador or criar_pesquisador()
-
-    @tool
-    async def acionar_pesquisador(tarefa: str, runtime: ToolRuntime[Contexto]) -> str:
-        """Delega ao Pesquisador uma busca de dados reais e atualizados na internet. Descreva na tarefa exatamente o que precisa ser pesquisado."""
-        runtime.stream_writer({"tipo": "delegacao_inicio", "agente": "pesquisador", "tarefa": tarefa})
-        try:
-            resultado = await pesquisador.ainvoke({"messages": [HumanMessage(tarefa)]})
-            resposta = resultado["messages"][-1].text
-        except Exception:
-            log.exception("Falha no pesquisador")
-            resposta = "O Pesquisador falhou ao executar a tarefa."
-        runtime.stream_writer({"tipo": "delegacao_fim", "agente": "pesquisador"})
-        return resposta
+def criar_orquestrador(
+    checkpointer: Checkpointer = None,
+    modelo: BaseChatModel | None = None,
+    servicos: Servicos | None = None,
+    especialistas: dict | None = None,
+    pesquisador=None,
+):
+    prontos = dict(especialistas or {})
+    if pesquisador is not None:
+        prontos["pesquisador"] = pesquisador
+    equipe = criar_equipe(servicos or Servicos(), prontos=prontos)
+    ferramentas = [ferramenta_de_delegacao(e.nome, e.rotulo, e.descricao, equipe[e.nome]) for e in EQUIPE]
 
     return create_agent(
         modelo or obter_modelo(settings.ORCHESTRATOR_MODEL_ID),
-        tools=[acionar_pesquisador],
-        system_prompt=ler_prompt("orquestrador") + AVISO_PROTOTIPO,
+        tools=ferramentas,
+        system_prompt=ler_prompt("orquestrador") + _aviso_equipe(),
         middleware=[escolher_modelo],
         context_schema=Contexto,
         checkpointer=checkpointer,

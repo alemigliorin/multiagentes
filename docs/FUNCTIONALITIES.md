@@ -133,7 +133,7 @@ As sessões são armazenadas na tabela `ai.sessions` e as aprovações de ferram
 
 ### API v2 (LangGraph) — protótipo
 
-Roda em `http://127.0.0.1:8001` (`uv run servidor_v2.py`). Por enquanto só o **Pesquisador** está ligado ao orquestrador.
+Roda em `http://127.0.0.1:8001` (`uv run servidor_v2.py`). Especialistas ligados ao orquestrador: **Pesquisador**, **Copywriter** (base de roteiros de criadores, tabela `langgraph.transcricoes`), **Jurídico** e **Criador de Experts**.
 
 Todas as rotas, menos `/health`, exigem `Authorization: Bearer <access_token do Supabase>`. Sem token ou com token inválido/expirado → `401`. Cada usuário só vê e apaga as próprias conversas (conversa de outro → `404`).
 

@@ -1,0 +1,59 @@
+"""A equipe de especialistas do orquestrador: quem existe, como é criado e como é descrito para delegação."""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from grafo.especialistas.base import criar_especialista
+from grafo.ferramentas.busca import busca_profunda, busca_rapida
+from grafo.ferramentas.transcricoes import ferramentas_transcricoes
+
+
+@dataclass
+class Servicos:
+    """Acesso a dados que as ferramentas dos especialistas usam (repositórios do banco)."""
+
+    transcricoes: object | None = None
+
+
+@dataclass
+class Especialista:
+    nome: str
+    rotulo: str
+    descricao: str
+    ferramentas: Callable[[Servicos], list] = field(default=lambda servicos: [])
+
+
+EQUIPE: list[Especialista] = [
+    Especialista(
+        "pesquisador",
+        "Pesquisador",
+        "Delega ao Pesquisador uma busca de dados reais e atualizados na internet. NÃO use para documentos internos (PDFs) já carregados no sistema.",
+        lambda servicos: [busca_rapida, busca_profunda],
+    ),
+    Especialista(
+        "copywriter",
+        "Copywriter",
+        (
+            "Delega ao Copywriter a escrita persuasiva (roteiros de Reels/TikTok, copies, funis) modelando o estilo de criadores da base de roteiros. "
+            "É o único com acesso a essa base: acione-o também para saber quais criadores e roteiros existem. "
+            "Passe na tarefa todo o contexto necessário (tema, pesquisa, criador escolhido, hook escolhido)."
+        ),
+        lambda servicos: [busca_rapida, *(ferramentas_transcricoes(servicos.transcricoes) if servicos.transcricoes else [])],
+    ),
+    Especialista(
+        "juridico",
+        "Jurídico",
+        "Delega ao Jurídico a revisão de compliance de um texto, promessa ou anúncio (CDC, LGPD, CONAR, políticas de anúncios). Envie o texto completo a revisar.",
+    ),
+    Especialista(
+        "criador_experts",
+        "Criador de Experts",
+        "Delega ao Criador de Experts a criação de Big Idea, persona, posicionamento, voz e matriz de conteúdo de um expert ou projeto.",
+    ),
+]
+
+
+def criar_equipe(servicos: Servicos, modelo=None, prontos: dict | None = None) -> dict:
+    """Cria os agentes da equipe. `prontos` permite injetar especialistas já criados (usado nos testes)."""
+    prontos = prontos or {}
+    return {e.nome: prontos.get(e.nome) or criar_especialista(e.nome, e.ferramentas(servicos), modelo) for e in EQUIPE}

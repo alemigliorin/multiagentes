@@ -25,17 +25,12 @@ def titulo_de(mensagem: str) -> str:
 
 
 class ConversasPostgres:
-    def __init__(self, pool: AsyncConnectionPool, schema: str):
+    def __init__(self, pool: AsyncConnectionPool):
         self.pool = pool
-        self.schema = schema
 
     async def preparar(self) -> None:
-        """Cria a tabela e liga o RLS em todas as tabelas do schema (sem políticas: só o dono acessa)."""
         async with self.pool.connection() as conn:
             await conn.execute(SQL_TABELA)
-            tabelas = await conn.execute("select tablename from pg_tables where schemaname = %s", (self.schema,))
-            for linha in await tabelas.fetchall():
-                await conn.execute(f'alter table "{self.schema}"."{linha["tablename"]}" enable row level security')
 
     async def registrar(self, usuario_id: str, conversa_id: str, primeira_mensagem: str) -> None:
         async with self.pool.connection() as conn:
