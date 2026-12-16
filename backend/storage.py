@@ -1,6 +1,6 @@
 import logging
+
 from auth import get_supabase
-from config.settings import settings
 
 logger = logging.getLogger(__name__)
 

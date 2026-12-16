@@ -1,5 +1,5 @@
-import logging
 import concurrent.futures
+import logging
 
 from agno.tools.tavily import TavilyTools
 

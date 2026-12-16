@@ -1,8 +1,10 @@
 import logging
+
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
-from agents.orchestrator import orquestrador
+
 from agents.factory import get_model
+from agents.orchestrator import orquestrador
 
 router = APIRouter()
 

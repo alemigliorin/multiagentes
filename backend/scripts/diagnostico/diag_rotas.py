@@ -1,5 +1,5 @@
-import sys
 import os
+import sys
 
 # Set environment to avoid potential execution hangs/loops
 os.environ["SKIP_PDF_LOAD"] = "1"

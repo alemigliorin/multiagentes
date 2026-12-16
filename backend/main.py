@@ -1,8 +1,7 @@
 import logging
 
 from agno.os import AgentOS
-from fastapi import Request
-from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
 
 # Agentes
 from agents.orchestrator import orquestrador
@@ -11,13 +10,12 @@ from agents.orchestrator import orquestrador
 from config.cors import parse_allowed_origins
 from middleware.auth_logging import setup_middlewares
 from middleware.proxy_headers import DisableProxyBufferingMiddleware
-from fastapi.middleware.cors import CORSMiddleware
+from routers.config import router as config_router
 
 # Roteamento e Middleware
 from routers.health import router as health_router
-from routers.uploads import router as upload_router
-from routers.config import router as config_router
 from routers.media_router import router as media_router
+from routers.uploads import router as upload_router
 
 # 🛡️ Configuração de Segurança e CORS
 allowed_origins = parse_allowed_origins()

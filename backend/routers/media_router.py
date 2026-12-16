@@ -1,5 +1,5 @@
-import logging
 from fastapi import APIRouter
+
 from storage import list_media as storage_list_media
 
 router = APIRouter(tags=["media"])
