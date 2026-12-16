@@ -112,13 +112,14 @@ def criar_app(
         app.state.verificador = verificador or VerificadorToken(settings.SUPABASE_URL)
         app.state.limitador = limitador or LimitadorUso()
         estado = app.state
+        if grafo is not None:  # testes: usam só as peças injetadas, sem clientes de serviços reais
+            estado.grafo, estado.conversas, estado.documentos, estado.midias, estado.transcricoes = grafo, conversas, documentos, midias, transcricoes
+            estado.embeddings, estado.transcritor, estado.armazem = embeddings, transcritor, armazem
+            yield
+            return
         estado.embeddings = embeddings or criar_embeddings()
         estado.transcritor = transcritor or TranscritorOpenAI()
         estado.armazem = armazem or ArmazemSupabase(settings.SUPABASE_URL, settings.SUPABASE_KEY)
-        if grafo is not None:
-            estado.grafo, estado.conversas, estado.documentos, estado.midias, estado.transcricoes = grafo, conversas, documentos, midias, transcricoes
-            yield
-            return
         async with abrir_banco(settings.SUPABASE_DB_URL) as banco:
             servicos = Servicos(
                 transcricoes=banco.transcricoes,
