@@ -100,7 +100,20 @@ O `start.bat`:
 | Serviço | Porta |
 |---------|-------|
 | Backend (FastAPI) | 8000 |
+| Backend v2 (LangGraph, em migração) | 8001 |
 | Frontend (Next.js) | 3000 |
+
+### Backend v2 (LangGraph)
+
+```bash
+cd backend
+uv run servidor_v2.py                     # API v2 em http://127.0.0.1:8001
+uv run python -m scripts.conversar_v2     # chat de terminal (outra aba)
+```
+
+Na primeira subida o servidor cria o schema `langgraph` no Postgres do Supabase e as tabelas do checkpointer (idempotente). Usa a mesma `SUPABASE_DB_URL` do backend atual.
+
+**LangSmith (opcional):** para ver o passo a passo de cada execução no painel da LangChain, preencha `LANGSMITH_TRACING=true` e `LANGSMITH_API_KEY` no `backend/.env`. Isso envia o conteúdo das conversas para o serviço da LangChain; deixe desligado se não quiser.
 
 ---
 

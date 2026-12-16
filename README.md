@@ -60,6 +60,8 @@ pnpm dev
 | `start.sh` / `start.bat` | Inicia backend + frontend (Mac/Linux / Windows) |
 | `stop.sh` / `stop.bat` | Encerra os processos nas portas 8000 e 3000 |
 | `backend/test.bat` | Roda o pytest com cobertura |
+| `backend/servidor_v2.py` | API v2 em LangGraph (porta 8001, em migração) |
+| `backend/scripts/conversar_v2.py` | Chat de terminal com a API v2 |
 | `backend/scripts/diagnostico/` | Verificações manuais contra serviços reais (veja o README da pasta) |
 | `quality.bat` | Linting, segurança e auditoria de deps |
 | `scripts/validate-local.bat` | Simula build de produção localmente |
@@ -89,7 +91,7 @@ uv run python -m scripts.diagnostico.diag_pdf_init
 
 ## Stack Resumida
 
-**Backend:** Python · FastAPI · Agno · OpenAI · Anthropic · Google AI · Groq · Tavily · Supabase · PgVector · FFmpeg
+**Backend:** Python · FastAPI · Agno (migrando para LangGraph) · OpenAI · Anthropic · Google AI · Groq · Tavily · Supabase · PgVector · FFmpeg
 
 **Frontend:** Next.js · React · TypeScript · Tailwind CSS · Zustand · Radix UI · Framer Motion
 

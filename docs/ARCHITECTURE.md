@@ -82,6 +82,30 @@ multiagentes/
 └── scripts/                   # Automação (verify-build, deploy)
 ```
 
+## Backend v2 (LangGraph) — em migração
+
+O backend está migrando de Agno para LangGraph (decisão de 16/12/2026). Durante a migração os dois convivem: o backend Agno segue na porta 8000 e o v2 roda em paralelo na porta 8001, só em `127.0.0.1` e ainda sem autenticação (Fase 2).
+
+```
+backend/
+├── grafo/
+│   ├── modelos.py              # MODELOS aceitos (OpenAI/Anthropic) e obter_modelo(id)
+│   ├── memoria.py              # Checkpointer Postgres (schema `langgraph` no Supabase)
+│   ├── prompts.py              # Lê os prompts de backend/prompts/
+│   ├── ferramentas/busca.py    # busca_rapida / busca_profunda (Tavily → DuckDuckGo)
+│   ├── especialistas/
+│   │   └── pesquisador.py      # Agente com as ferramentas de busca
+│   └── orquestrador.py         # Agente principal; especialistas entram como ferramentas
+└── servidor_v2.py              # FastAPI v2: /v2/chat (SSE), /v2/conversas/{id}, /v2/modelos
+```
+
+**Como funciona:**
+- Orquestrador e especialistas são agentes do LangChain 1.x (`create_agent`), compilados como grafos do LangGraph.
+- Cada especialista é exposto ao orquestrador como uma ferramenta assíncrona (`acionar_pesquisador`). O especialista é criado uma vez e reaproveitado; não guarda memória própria, recebe só a tarefa.
+- A memória da conversa é do orquestrador: o checkpointer grava o estado a cada passo, identificado pelo `thread_id` (= `conversa_id`). As tabelas ficam no schema `langgraph`, separadas das do Agno (`ai`).
+- O modelo do orquestrador é escolhido por conversa: o `Contexto` da execução leva o id e o middleware `escolher_modelo` troca o modelo antes de cada chamada. Não há mais estado global de modelo.
+- A ferramenta de delegação emite eventos próprios (`delegacao_inicio` / `delegacao_fim`) pelo `stream_writer`, que o servidor repassa ao cliente.
+
 ## Camadas e Responsabilidades
 
 ### Config (`config/`)
@@ -142,8 +166,11 @@ Centraliza toda configuração via Pydantic `BaseSettings`. Valores são lidos d
 
 ## Decisões de Design
 
-**Por que Agno em vez de LangChain?**
-Agno oferece API mais simples para multi-agentes com delegação nativa, lazy-loading de agentes e suporte a streaming SSE sem adaptadores.
+**Por que LangGraph em vez de Agno? (dez/2026)**
+O projeto nasceu em Agno, que oferecia API simples para multi-agentes. Em 2026 o LangGraph virou o padrão de mercado (cerca de 20x mais downloads), com checkpointer oficial em Postgres, controle explícito do fluxo e documentação ampla. Como o objetivo do projeto é aprender, a migração foi feita em fases, com os dois backends convivendo até o fim.
+
+**Por que especialistas como ferramentas, e não a biblioteca `langgraph-supervisor`?**
+É o padrão recomendado na LangChain 1.x para equipes de agentes, e a biblioteca de supervisor está sem atualização desde nov/2025.
 
 **Por que lazy-loading nos agentes?**
 Cada agente especialista pode demorar para inicializar (carregar ferramentas, conectar ao banco). O lazy-loading garante boot em menos de 5 segundos mesmo com banco fora do ar.

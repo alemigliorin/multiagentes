@@ -150,6 +150,12 @@ Se qualquer etapa falhar, o build é bloqueado e as imagens não são publicadas
 | `routers/uploads.py` — PDF e vídeo | Integration | 7 casos |
 | `routers/health.py` | Integration | 2 casos |
 | CORS preflight | Integration | 2 casos |
+| `grafo/` — orquestrador, delegação, memória, troca de modelo, busca | Unit (`tests/grafo/`) | 14 casos |
+| `servidor_v2.py` — eventos SSE, validação, histórico | Integration (`tests/grafo/`) | 6 casos |
+
+### Testes do backend v2 (`tests/grafo/`)
+
+Usam um modelo simulado (`ModeloFalso`, respostas pré-definidas) e memória em RAM (`InMemorySaver`): não chamam OpenAI, Anthropic, Tavily nem o Supabase. A fixture autouse `sem_chaves_reais` troca as chaves das configurações por valores falsos, porque `settings` já carregou o `.env` real quando o teste começa. Para um teste novo do grafo, use a fixture `criar_grafo(*respostas)` passando as mensagens que o modelo deve devolver.
 
 ### Próximos testes a implementar
 

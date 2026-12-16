@@ -131,6 +131,35 @@ As sessões são armazenadas na tabela `ai.sessions` e as aprovações de ferram
 
 ---
 
+### API v2 (LangGraph) — protótipo
+
+Roda em `http://127.0.0.1:8001` (`uv run servidor_v2.py`). Sem autenticação até a Fase 2; nesta fase só o **Pesquisador** está ligado ao orquestrador.
+
+**`POST /v2/chat`** — envia uma mensagem e recebe a resposta em streaming (Server-Sent Events).
+
+```json
+{"mensagem": "Qual a cotação do dólar?", "conversa_id": "opcional", "modelo": "opcional, ex: claude-sonnet-5-5"}
+```
+
+Sem `conversa_id`, uma conversa nova é criada. Sem `modelo`, usa `ORCHESTRATOR_MODEL_ID`. Modelo fora da lista → `400`; mensagem vazia → `422`.
+
+Eventos, na ordem em que podem chegar:
+
+| Evento | Dados | Quando |
+|---|---|---|
+| `inicio` | `conversa_id`, `modelo` | Sempre o primeiro |
+| `delegacao_inicio` | `agente`, `tarefa` | O orquestrador acionou um especialista |
+| `delegacao_fim` | `agente` | O especialista terminou |
+| `texto` | `conteudo` | Pedaço da resposta do orquestrador |
+| `erro` | `mensagem` | Falha durante a execução (encerra o stream) |
+| `fim` | `conversa_id` | Resposta completa |
+
+**`GET /v2/conversas/{conversa_id}`** — histórico (`papel`: `usuario`/`assistente`, `conteudo`). `404` se a conversa não existe.
+
+**`GET /v2/modelos`** — modelo padrão e lista de modelos aceitos.
+
+**`GET /health`** — `{"status": "ok"}`.
+
 ## Base de Conhecimento (RAG)
 
 O sistema utiliza PgVector (extensão do PostgreSQL) para armazenar e buscar embeddings de documentos PDF.
