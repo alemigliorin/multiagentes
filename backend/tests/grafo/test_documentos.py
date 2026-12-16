@@ -9,7 +9,6 @@ from grafo.documentos import PdfInvalido, dividir_em_trechos, ler_pdf
 from grafo.especialistas.base import criar_especialista
 from grafo.ferramentas.documentos import ferramentas_documentos
 from main import LIMITE_PDF, criar_app
-from scripts.migracoes.importar_documentos import escolher_documentos
 from tests.api_v2.tokens import USUARIO_A, USUARIO_B, ChaveTeste, verificador_de_teste
 from tests.grafo.conftest import ModeloFalso
 from tests.grafo.pdf_teste import EmbeddingsFalsos, gerar_pdf
@@ -47,16 +46,6 @@ async def test_agente_de_pdf_busca_so_nos_documentos_do_usuario():
     saida = resultado["messages"][2].content
     assert saida.startswith("[lucro petrobras quarto trimestre.pdf, página 1]")
     assert "secreto" not in saida
-
-
-def test_migracao_descarta_copias_e_prefere_nome_legivel():
-    copia = [{"name": "Petrobras 4T25.pdf", "content": "a"}, {"name": "Petrobras 4T25.pdf", "content": "b"}]
-    gerada = [{"name": "05f3b3a4-4750-46a3-8310-63d36e25c1ce.pdf", "content": c} for c in ("b", "a")]
-    outro = [{"name": "Grendene.pdf", "content": "c"}]
-
-    escolhidos = escolher_documentos(gerada + copia + outro)
-
-    assert set(escolhidos) == {"Petrobras 4T25.pdf", "Grendene.pdf"}
 
 
 @pytest.fixture

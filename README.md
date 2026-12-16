@@ -61,7 +61,7 @@ pnpm dev
 | `stop.sh` / `stop.bat` | Encerra os processos nas portas 8000 e 3000 |
 | `test.bat` | Roda o pytest com cobertura (Windows) |
 | `backend/scripts/conversar.py` | Chat de terminal com a API (faz login com a sua conta) |
-| `backend/scripts/migracoes/` | Importação dos dados da versão Agno (já executada) |
+| `backend/scripts/migracoes/` | Importação das transcrições antigas (`transcricoes.json`) para o banco |
 | `quality.bat` | Linting, segurança e auditoria de deps |
 | `scripts/validate-local.bat` | Simula build de produção localmente |
 

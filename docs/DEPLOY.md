@@ -120,13 +120,7 @@ Para levar as transcrições antigas (`backend/transcricoes.json`) para o banco,
 uv run python -m scripts.migracoes.importar_transcricoes --email voce@exemplo.com
 ```
 
-Para levar os PDFs já indexados pelo Agno (`ai.pdf_documents`) para as tabelas novas, reaproveitando os embeddings e descartando cópias repetidas:
-
-```bash
-uv run python -m scripts.migracoes.importar_documentos --email voce@exemplo.com
-```
-
-Os dois podem ser repetidos sem duplicar.
+Os PDFs indexados pelo Agno já foram copiados para as tabelas novas, e as tabelas antigas (schema `ai`) foram apagadas.
 
 **LangSmith (opcional):** para ver o passo a passo de cada execução no painel da LangChain, preencha `LANGSMITH_TRACING=true` e `LANGSMITH_API_KEY` no `backend/.env`. Isso envia o conteúdo das conversas para o serviço da LangChain; deixe desligado se não quiser.
 
