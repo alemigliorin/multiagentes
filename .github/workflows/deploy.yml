@@ -154,7 +154,19 @@ jobs:
           if [ "$PORTA" = 22 ]; then alvo="$HOST"; else alvo="[$HOST]:$PORTA"; fi
           printf '%s %s\n' "$alvo" "$CHAVE_DO_SERVIDOR" > ~/.ssh/known_hosts
           # A chave só consegue rodar o scripts/deploy.sh (forced command no authorized_keys); o argumento é a versão
-          ssh -i ~/.ssh/deploy -p "$PORTA" -o StrictHostKeyChecking=yes -o BatchMode=yes "$USUARIO@$HOST" "$VERSAO"
+          # A conexão do runner à VPS às vezes dá timeout: tenta de novo só quando o próprio ssh falha (código 255).
+          # Repetir é seguro: o deploy.sh com a mesma versão só baixa e sobe o que já está naquela versão.
+          for tentativa in 1 2 3; do
+            codigo=0
+            ssh -i ~/.ssh/deploy -p "$PORTA" -o StrictHostKeyChecking=yes -o BatchMode=yes \
+              -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+              "$USUARIO@$HOST" "$VERSAO" || codigo=$?
+            if [ "$codigo" -ne 255 ]; then exit "$codigo"; fi
+            echo "::warning::Tentativa $tentativa de conectar na VPS falhou (ssh 255)."
+            if [ "$tentativa" -lt 3 ]; then sleep 30; fi
+          done
+          echo "Não consegui conectar na VPS depois de 3 tentativas."
+          exit 255
 
       - name: Conferir a versão no ar
         env:

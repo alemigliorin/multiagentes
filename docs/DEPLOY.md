@@ -311,6 +311,10 @@ docker logout ghcr.io
 
 O secret `VPS_SSH_KEY` chegou corrompido (copiar uma chave de várias linhas pelo terminal do navegador costuma quebrar o texto). Gere a chave de novo e cole a saída de `base64 -w0 ~/.ssh/github_deploy`, que é uma linha só.
 
+### Deploy falha com "ssh: connect to host ... port 22: Connection timed out"
+
+O runner do GitHub não conseguiu abrir a conexão com a VPS. O passo já tenta 3 vezes, com 30 s entre elas, e só repete quando o próprio `ssh` falha (repetir o `deploy.sh` com a mesma versão é seguro). Se as 3 falharem, use **Re-run failed jobs** no run (as imagens não são montadas de novo; a aprovação é pedida outra vez). Se continuar, confira no painel da Hostinger o firewall da VPS e se alguma proteção contra força bruta está barrando os IPs do GitHub.
+
 ### Health check falha
 
 ```bash
