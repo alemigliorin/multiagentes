@@ -8,6 +8,7 @@ Mora neste repositório para usar o mesmo login, o mesmo Supabase e o mesmo depl
 - **Dados:** schema `viagens` no Supabase do Multiagentes (`sql/schema.sql`), com regras de acesso no banco. Fotos enviadas pelo celular ficam no bucket público `viagens-fotos`, com nomes aleatórios.
 - **Login:** e-mail e senha, as mesmas contas do Multiagentes. Só entra quem tem `viagens` em `app_metadata.apps` (veja o topo do `sql/schema.sql`). A senha pode ser trocada pelo botão **Senha** e vale nos dois apps.
 - **Publicação:** imagem `multiagentes-viagens` (nginx), montada e publicada pelo mesmo `deploy.yml`, com a mesma aprovação.
+- **Planejador de Viagens:** **Revisar viagem** (no topo da viagem) e **Gerar checklist** (em Preparativos) chamam o backend do Multiagentes (`apiUrl` no `config.js`; na imagem, a variável `NEXT_PUBLIC_API_URL`). O agente só propõe: cada proposta vira tarefa quando alguém clica em **Criar tarefa** ou **Adicionar às tarefas**, e quem grava é o portal, com a conta de quem clicou. Sem `apiUrl`, os botões não aparecem. Veja `docs/FUNCTIONALITIES.md` (Planejador de Viagens).
 
 ## Testar no Mac
 
@@ -18,6 +19,14 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory viagens
 ```
 
 Para testar contra o Supabase, monte uma cópia fora do repositório com um `config.js` preenchido (URL e chave pública do Supabase) e o `vendor/supabase.js` (de `frontend/node_modules/@supabase/supabase-js/dist/umd/supabase.js`).
+
+Para testar o Planejador, ponha `apiUrl: 'http://127.0.0.1:8000'` nessa cópia e suba o backend liberando o endereço do portal local no CORS:
+
+```bash
+cd backend && VIAGENS_ORIGEM=http://localhost:8765 uv run main.py
+```
+
+Cada análise chama o modelo e a busca de verdade (alguns centavos) e conta no limite diário.
 
 ## Dados pessoais
 

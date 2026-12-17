@@ -170,7 +170,7 @@ merge na main
 | Onde | O quê |
 |------|-------|
 | GitHub, ambiente `produção` (Settings → Environments) | Secrets `VPS_HOST` (IP da VPS) e `VPS_SSH_KEY` (chave privada do deploy); revisor obrigatório: você |
-| GitHub, variáveis do repositório (Settings → Secrets and variables → Actions → Variables) | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (públicos: vão para o navegador), `VPS_HOST_KEY` (chave pública do servidor SSH). Opcionais: `VPS_USER` (padrão `root`), `VPS_SSH_PORT` (padrão 22) e `VIAGENS_URL` (`https://viagens.migliorinlabs.cloud`, para o deploy conferir o portal) |
+| GitHub, variáveis do repositório (Settings → Secrets and variables → Actions → Variables) | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (públicos: vão para o navegador do frontend e do portal de viagens), `VPS_HOST_KEY` (chave pública do servidor SSH). Opcionais: `VPS_USER` (padrão `root`), `VPS_SSH_PORT` (padrão 22) e `VIAGENS_URL` (`https://viagens.migliorinlabs.cloud`, para o deploy conferir o portal) |
 | VPS, `.env` na raiz do clone | Chaves das APIs e `SUPABASE_DB_URL` (modelo em `.env.example`). Nunca sai da VPS |
 | GHCR (Packages do GitHub) | Imagens `multiagentes-backend`, `multiagentes-frontend` e `multiagentes-viagens`, públicas (não contêm segredos) |
 
