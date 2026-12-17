@@ -8,6 +8,8 @@
 --   where email = 'pessoa@exemplo.com';
 -- Isso substitui a lista: para manter outros apps, liste todos (por exemplo ["multiagentes", "viagens"]).
 -- Depois: Project Settings > Data API > Exposed schemas: incluir "viagens" (uma vez).
+-- Para um agente que só consulta (sem gravar nada), use "viagens-leitura" no lugar de "viagens":
+-- veja o bloco "Leitura só" no fim deste arquivo.
 
 create schema if not exists viagens;
 
@@ -138,3 +140,22 @@ create policy viagens_fotos_envio on storage.objects for insert to authenticated
 drop policy if exists viagens_fotos_apaga on storage.objects;
 create policy viagens_fotos_apaga on storage.objects for delete to authenticated
   using (bucket_id = 'viagens-fotos' and viagens.tem_acesso());
+
+-- Leitura só, para agentes (por exemplo, o Hermes no WhatsApp consultando o roteiro do dia).
+-- Conta com "viagens-leitura" em app_metadata.apps (e sem "viagens") lê viagens, dias, atividades e
+-- reservas, e não grava nada: as regras "quem_tem_acesso" acima continuam exigindo "viagens" para
+-- inserir, alterar ou apagar. Custos, tarefas, membros e fotos ficam de fora.
+create or replace function viagens.so_leitura() returns boolean
+language sql stable set search_path = '' as $$
+  select coalesce((auth.jwt() -> 'app_metadata' -> 'apps') ? 'viagens-leitura', false);
+$$;
+grant execute on function viagens.so_leitura() to authenticated;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['viagens','dias','atividades','reservas'] loop
+    execute format('drop policy if exists so_leitura on viagens.%I', t);
+    execute format('create policy so_leitura on viagens.%I for select to authenticated using (viagens.so_leitura())', t);
+  end loop;
+end $$;
