@@ -7,7 +7,9 @@ import json
 import logging
 import os
 from contextlib import asynccontextmanager
-from uuid import uuid4
+from datetime import datetime
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import uvicorn
 from dotenv import load_dotenv
@@ -17,13 +19,14 @@ from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
 from sse_starlette import EventSourceResponse
 
-from api_v2.autenticacao import Usuario, VerificadorToken, usuario_atual
-from api_v2.limites import LimitadorUso, LimiteExcedido
+from api_v2.autenticacao import Usuario, VerificadorToken, usuario_atual, usuario_viagens
+from api_v2.limites import LimitadorDiario, LimitadorUso, LimiteExcedido
 from config.cors import parse_allowed_origins
 from config.settings import settings
 from dados.transcricoes import normalizar_criador
 from grafo.documentos import PdfInvalido, criar_embeddings, dividir_em_trechos, ler_pdf
 from grafo.equipe import Servicos
+from grafo.especialistas.planejador_viagens import TipoAnalise, criar_planejador, pedido_de_analise
 from grafo.memoria import abrir_banco
 from grafo.midia.armazem import ArmazemSupabase
 from grafo.midia.gerador import GeradorGoogle
@@ -38,12 +41,17 @@ log = logging.getLogger(__name__)
 ID_CONVERSA = r"^[A-Za-z0-9_-]{1,100}$"
 LIMITE_PDF = 20 * 1024 * 1024
 LIMITE_TEXTO_EXTRAIDO = 90_000
+FUSO_DA_FAMILIA = ZoneInfo("America/Sao_Paulo")
 
 
 class PedidoChat(BaseModel):
     mensagem: str = Field(min_length=1, max_length=100_000)  # comporta o texto de um PDF anexado
     conversa_id: str | None = Field(default=None, pattern=ID_CONVERSA)
     modelo: str | None = None
+
+
+class PedidoAnalise(BaseModel):
+    tipo: TipoAnalise
 
 
 def thread_de(usuario: Usuario, conversa_id: str) -> dict:
@@ -79,6 +87,33 @@ async def _eventos_chat(grafo, limitador: LimitadorUso, usuario: Usuario, pedido
         limitador.finalizar(usuario.id)
 
 
+async def _eventos_analise(planejador, limitador: LimitadorDiario, usuario: Usuario, tipo: str, viagem: dict):
+    """Avisa cada busca do Planejador (mantém a conexão viva pelo proxy) e entrega as propostas no fim."""
+    try:
+        yield _evento("inicio", tipo=tipo)
+        hoje = datetime.now(FUSO_DA_FAMILIA).date()
+        analise = None
+        async for passo in planejador.astream({"messages": [HumanMessage(pedido_de_analise(tipo, viagem, hoje))]}, {"recursion_limit": 40}, stream_mode="updates"):
+            for saida in passo.values():
+                if not isinstance(saida, dict):
+                    continue
+                for mensagem in saida.get("messages") or []:
+                    for chamada in getattr(mensagem, "tool_calls", None) or []:
+                        if chamada["name"] == "busca_rapida":
+                            yield _evento("busca", consulta=chamada["args"].get("consulta", ""))
+                if saida.get("structured_response") is not None:
+                    analise = saida["structured_response"]
+        if analise is None:
+            raise RuntimeError("O Planejador terminou sem devolver a análise")
+        yield _evento("resultado", **analise.model_dump(mode="json"))
+        yield _evento("fim")
+    except Exception:
+        log.exception("Erro na análise %s", tipo)
+        yield _evento("erro", mensagem="Não foi possível concluir a análise.")
+    finally:
+        limitador.finalizar(usuario.id)
+
+
 async def _ler_upload(arquivo: UploadFile, limite: int) -> bytes:
     conteudo = await arquivo.read(limite + 1)
     if len(conteudo) > limite:
@@ -107,15 +142,20 @@ def criar_app(
     armazem=None,
     transcricoes=None,
     transcritor=None,
+    viagens=None,
+    planejador=None,
+    limitador_viagens: LimitadorDiario | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def ciclo_de_vida(app: FastAPI):
         app.state.verificador = verificador or VerificadorToken(settings.SUPABASE_URL)
         app.state.limitador = limitador or LimitadorUso()
+        app.state.limitador_viagens = limitador_viagens or LimitadorDiario(settings.VIAGENS_LIMITE_DIARIO)
         estado = app.state
         if grafo is not None:  # testes: usam só as peças injetadas, sem clientes de serviços reais
             estado.grafo, estado.conversas, estado.documentos, estado.midias, estado.transcricoes = grafo, conversas, documentos, midias, transcricoes
             estado.embeddings, estado.transcritor, estado.armazem = embeddings, transcritor, armazem
+            estado.viagens, estado.planejador = viagens, planejador
             yield
             return
         estado.embeddings = embeddings or criar_embeddings()
@@ -132,12 +172,13 @@ def criar_app(
             )
             estado.grafo = criar_orquestrador(checkpointer=banco.memoria, servicos=servicos)
             estado.conversas, estado.documentos, estado.midias, estado.transcricoes = banco.conversas, banco.documentos, banco.midias, banco.transcricoes
+            estado.viagens, estado.planejador = banco.viagens, planejador or criar_planejador()
             yield
 
     app = FastAPI(title="Multiagentes (LangGraph)", lifespan=ciclo_de_vida)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=parse_allowed_origins(settings.CORS_ORIGINS),
+        allow_origins=[*parse_allowed_origins(settings.CORS_ORIGINS), settings.VIAGENS_ORIGEM],
         allow_methods=["GET", "POST", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
@@ -245,6 +286,19 @@ def criar_app(
             raise HTTPException(status_code=422, detail="Nenhuma fala encontrada no arquivo.")
         await request.app.state.transcricoes.adicionar(usuario.id, criador, nome, texto)
         return {"criador": normalizar_criador(criador), "video": nome, "caracteres": len(texto)}
+
+    @app.post("/v2/viagens/{viagem_id}/analise")
+    async def analisar_viagem(viagem_id: UUID, pedido: PedidoAnalise, request: Request, usuario: Usuario = Depends(usuario_viagens)):
+        """Revisão ou checklist da viagem pelo Planejador de Viagens. Só devolve propostas: quem grava é o portal, se a família aceitar."""
+        viagem = await request.app.state.viagens.carregar(usuario.claims, str(viagem_id))
+        if viagem is None:
+            raise HTTPException(status_code=404, detail="Viagem não encontrada")
+        limitador: LimitadorDiario = request.app.state.limitador_viagens
+        try:
+            limitador.iniciar(usuario.id)
+        except LimiteExcedido as e:
+            raise HTTPException(status_code=429, detail=str(e)) from e
+        return EventSourceResponse(_eventos_analise(request.app.state.planejador, limitador, usuario, pedido.tipo, viagem))
 
     return app
 

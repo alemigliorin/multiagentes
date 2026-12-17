@@ -16,15 +16,19 @@ Um orquestrador conversa com o usuário e delega aos especialistas. Os prompts f
 
 Os especialistas usam `DEFAULT_MODEL_ID`, não guardam memória entre chamadas e recebem o mesmo contexto de usuário do orquestrador: todo dado que consultam é do próprio usuário.
 
+### Planejador de Viagens
+
+Atende o portal de viagens, fora da equipe do orquestrador: o portal chama a rota de análise e fala só com ele (veja [Portal de viagens](#portal-de-viagens)). Usa `VIAGENS_MODEL_ID` (padrão `gpt-5.4-mini`) e a `busca_rapida` (até 8 buscas por análise). Recebe a viagem inteira (dias, atividades, reservas sem código nem contato, tarefas e custos) e devolve propostas estruturadas; não grava nada. Requisito oficial (documento de entrada, vacina, regra de menores) só vale com link do órgão emissor; sem ele, o item vem com `confirmado: false`. Prompt em `backend/prompts/planejador_viagens.md`.
+
 ## Busca Web
 
 `busca_rapida` (Tavily `basic`) e `busca_profunda` (Tavily `advanced`). Sem `TAVILY_API_KEY`, ou se o Tavily falhar, as duas caem para o DuckDuckGo. Timeouts em `TAVILY_TIMEOUT_RAPIDA` e `TAVILY_TIMEOUT_PROFUNDA`.
 
 ## API
 
-Roda em `http://127.0.0.1:8000` (`uv run main.py`). Todas as rotas, menos `/health`, exigem `Authorization: Bearer <access_token do Supabase>`. Sem token ou com token inválido/expirado → `401`. Conta sem a permissão `multiagentes` → `403`. Cada usuário só vê e altera os próprios dados (de outro usuário → `404`).
+Roda em `http://127.0.0.1:8000` (`uv run main.py`). Todas as rotas, menos `/health`, exigem `Authorization: Bearer <access_token do Supabase>`. Sem token ou com token inválido/expirado → `401`. Conta sem a permissão `multiagentes` → `403` (nas rotas do portal de viagens, a permissão exigida é `viagens`). Cada usuário só vê e altera os próprios dados (de outro usuário → `404`).
 
-**Limites por usuário:** uma resposta em andamento por vez e até 30 mensagens por minuto; acima disso → `429`. CORS liberado só para as origens de `CORS_ORIGINS`.
+**Limites por usuário:** uma resposta em andamento por vez e até 30 mensagens por minuto; acima disso → `429`. CORS liberado só para as origens de `CORS_ORIGINS` e para `VIAGENS_ORIGEM` (o portal).
 
 ### Chat
 
@@ -73,6 +77,22 @@ Base de roteiros do Copywriter.
 
 - **`POST /v2/transcricoes`** (multipart: `criador` e `arquivo`) — transcreve um vídeo ou áudio (mp3, mp4, m4a, wav, webm, ogg, mpeg; até 25 MB, limite da OpenAI) com `gpt-4o-mini-transcribe` e guarda só o texto. O arquivo é descartado. O nome do criador é normalizado (`Jeff Nippard` → `jeff_nippard`).
 - **`GET /v2/transcricoes`** — criadores e quantidade de roteiros de cada um.
+
+### Portal de viagens
+
+Exige a permissão `viagens` (não a `multiagentes`): quem só usa o portal não acessa o chat.
+
+**`POST /v2/viagens/{viagem_id}/analise`** — corpo `{"tipo": "revisao" | "checklist"}`. O backend lê a viagem com as claims do token de quem pediu (as regras de acesso do schema `viagens` valem como no navegador); sem acesso ou inexistente → `404`. Responde em streaming (SSE):
+
+| Evento | Dados | Quando |
+|--------|-------|--------|
+| `inicio` | `tipo` | Começou a análise |
+| `busca` | `consulta` | O Planejador pesquisou na web |
+| `resultado` | `resumo`, `itens` | Propostas prontas |
+| `fim` | — | Terminou |
+| `erro` | `mensagem` | Falhou (o limite é liberado) |
+
+Cada item: `titulo`, `detalhe`, `grupo`, `gravidade` (`alta`, `media`, `baixa`), `prazo` (data ou `null`), `fonte` (link ou `null`), `confirmado`. Limite: uma análise por vez e `VIAGENS_LIMITE_DIARIO` (padrão 20) a cada 24 horas por usuário → `429`. O limite fica em memória e zera a cada deploy.
 
 ### Saúde
 
