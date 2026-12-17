@@ -22,9 +22,14 @@ Orquestrador (LangGraph)
 Supabase
    ├── Postgres, schema `langgraph`: memória das conversas, conversas, transcrições,
    │   documentos e trechos (pgvector), mídias. RLS ligado, sem políticas.
-   ├── Storage, bucket privado `midia`: um diretório por usuário
-   └── Auth: login por e-mail e senha, só por convite
+   ├── Postgres, schema `viagens`: portal de viagens da família (acesso pela API do
+   │   Supabase, com RLS por permissão)
+   ├── Storage, bucket privado `midia`: um diretório por usuário; bucket `viagens-fotos`
+   └── Auth: login por e-mail e senha, só por convite; contas compartilhadas entre os apps,
+       com permissão por app em app_metadata.apps (`multiagentes`, `viagens`)
 ```
+
+O portal de viagens (`viagens/`, `viagens.migliorinlabs.cloud`) é um site estático à parte: fala direto com o Supabase, sem passar pelo backend. Veja [viagens/README.md](../viagens/README.md).
 
 ## Estrutura de Diretórios
 
@@ -77,6 +82,12 @@ frontend/
 ├── src/hooks/useConversa.ts    # Enviar, abrir, criar e listar conversas
 ├── src/store.ts                # Estado (Zustand)
 └── src/components/chat/        # Barra lateral e área de chat
+
+viagens/                        # Portal de viagens (site estático, nginx)
+├── index.html, app.js, estilo.css
+├── sql/schema.sql              # Schema viagens, regras de acesso, bucket de fotos
+├── Dockerfile, nginx.conf
+└── fotos/                      # Fotos livres usadas nos roteiros
 ```
 
 ## Camadas e Responsabilidades

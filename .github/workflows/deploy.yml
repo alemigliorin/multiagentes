@@ -1,6 +1,6 @@
 # Deploy em produção. A cada push na main:
 #   1. roda os CIs do backend e do frontend;
-#   2. monta as duas imagens e publica no GHCR, marcadas com o commit;
+#   2. monta as imagens (backend, frontend e portal de viagens) e publica no GHCR, marcadas com o commit;
 #   3. espera a aprovação no ambiente "produção" (configurado no GitHub);
 #   4. pede à VPS, por SSH, para baixar e subir essa versão;
 #   5. confere que a API no ar responde com a versão nova.
@@ -16,12 +16,13 @@ on:
     paths:
       - 'backend/Dockerfile'
       - 'frontend/Dockerfile'
+      - 'viagens/**'
       - 'docker-compose.prod.yml'
       - '.github/workflows/deploy.yml'
   workflow_dispatch:
     inputs:
       versao:
-        description: "Voltar a uma versão já publicada: commit completo (40 caracteres). Vazio: testa, monta e publica a main."
+        description: "Voltar a uma versão já publicada: commit completo (40 caracteres), a partir da que trouxe o portal de viagens. Vazio: testa, monta e publica a main."
         required: false
         default: ""
 
@@ -100,6 +101,21 @@ jobs:
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
 
+      - name: Portal de viagens
+        uses: docker/build-push-action@v6
+        with:
+          context: ./viagens
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ghcr.io/${{ github.repository_owner }}/multiagentes-viagens:${{ github.sha }}
+          # Em PRs, sem Supabase: a imagem abre em modo demonstração
+          build-args: |
+            VERSAO=${{ github.sha }}
+            SUPABASE_URL=${{ github.event_name != 'pull_request' && vars.NEXT_PUBLIC_SUPABASE_URL || '' }}
+            SUPABASE_KEY=${{ github.event_name != 'pull_request' && vars.NEXT_PUBLIC_SUPABASE_ANON_KEY || '' }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=viagens
+          cache-to: type=gha,mode=max,scope=viagens
+
   publicar:
     name: Publicar na VPS
     needs: imagens
@@ -143,6 +159,7 @@ jobs:
       - name: Conferir a versão no ar
         env:
           API: ${{ vars.NEXT_PUBLIC_API_URL }}
+          VIAGENS: ${{ vars.VIAGENS_URL }}
         run: |
           for i in $(seq 1 18); do
             no_ar=$(curl -fsS -m 10 "$API/health" | python3 -c "import json,sys; print(json.load(sys.stdin).get('versao',''))" || true)
@@ -153,3 +170,9 @@ jobs:
           codigo=$(curl -s -o /dev/null -w '%{http_code}' -m 10 https://multiagentes.migliorinlabs.cloud/login)
           [ "$codigo" = 200 ] || { echo "O site respondeu $codigo em /login."; exit 1; }
           echo "Site no ar."
+          # O portal de viagens só é conferido por fora depois que o endereço existir (variável VIAGENS_URL)
+          if [ -n "$VIAGENS" ]; then
+            no_ar=$(curl -fsS -m 10 "$VIAGENS/versao.txt" || true)
+            [ "$no_ar" = "$VERSAO" ] || { echo "O portal de viagens respondeu '${no_ar}' em vez da versão nova."; exit 1; }
+            echo "Portal de viagens no ar."
+          fi

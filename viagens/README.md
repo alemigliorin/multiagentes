@@ -1,0 +1,28 @@
+# Portal de viagens da família
+
+Planejamento e acompanhamento das viagens da família: tarefas com prazo, custos, reservas e roteiro dia a dia com fotos. Funciona no notebook e no celular (dá para adicionar à tela inicial do iPhone) e mostra na hora o que o outro mudou.
+
+Mora neste repositório para usar o mesmo login, o mesmo Supabase e o mesmo deploy do Multiagentes, mas é um site à parte: `https://viagens.migliorinlabs.cloud`.
+
+- **Site estático, sem build:** `index.html`, `app.js`, `estilo.css`. O `supabase-js` entra na imagem, copiado do npm numa versão fixa (sem CDN).
+- **Dados:** schema `viagens` no Supabase do Multiagentes (`sql/schema.sql`), com regras de acesso no banco. Fotos enviadas pelo celular ficam no bucket público `viagens-fotos`, com nomes aleatórios.
+- **Login:** e-mail e senha, as mesmas contas do Multiagentes. Só entra quem tem `viagens` em `app_metadata.apps` (veja o topo do `sql/schema.sql`). A senha pode ser trocada pelo botão **Senha** e vale nos dois apps.
+- **Publicação:** imagem `multiagentes-viagens` (nginx), montada e publicada pelo mesmo `deploy.yml`, com a mesma aprovação.
+
+## Testar no Mac
+
+Com o `config.js` do repositório (vazio), o site abre em modo demonstração, que salva só no navegador:
+
+```bash
+python3 -m http.server 8765 --bind 127.0.0.1 --directory viagens
+```
+
+Para testar contra o Supabase, monte uma cópia fora do repositório com um `config.js` preenchido (URL e chave pública do Supabase) e o `vendor/supabase.js` (de `frontend/node_modules/@supabase/supabase-js/dist/umd/supabase.js`).
+
+## Dados pessoais
+
+Nada pessoal entra no repositório, que é público: os dados ficam só no Supabase. Arquivos de importação ficam fora do repositório ou em `viagens/privado/`, que está no `.gitignore`. As fotos em `fotos/` são de bancos livres, com crédito e licença mostrados no próprio site.
+
+## Backup
+
+O botão **Exportar** de cada viagem baixa um JSON completo. O mesmo arquivo pode ser reimportado (**Importar**) ou servir de modelo para a próxima viagem.

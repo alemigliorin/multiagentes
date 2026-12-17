@@ -1,0 +1,140 @@
+-- Portal de viagens da família: banco no Supabase.
+-- Usa o mesmo projeto do Multiagentes, num schema próprio (viagens). Pode rodar de novo sem estragar nada.
+--
+-- Acesso: as contas do Supabase são compartilhadas entre os apps. Só entra no portal a conta que tem
+-- "viagens" em app_metadata.apps (campo que só o servidor altera). Para dar acesso a alguém:
+--   update auth.users
+--   set raw_app_meta_data = raw_app_meta_data || '{"apps": ["viagens"]}'::jsonb
+--   where email = 'pessoa@exemplo.com';
+-- Isso substitui a lista: para manter outros apps, liste todos (por exemplo ["multiagentes", "viagens"]).
+-- Depois: Project Settings > Data API > Exposed schemas: incluir "viagens" (uma vez).
+
+create schema if not exists viagens;
+
+create or replace function viagens.tem_acesso() returns boolean
+language sql stable set search_path = '' as $$
+  select coalesce((auth.jwt() -> 'app_metadata' -> 'apps') ? 'viagens', false);
+$$;
+
+-- Nome curto de cada pessoa, só para mostrar ("feito por ..."). Não dá acesso a nada.
+create table if not exists viagens.membros (
+  email text primary key,
+  nome  text not null
+);
+
+create table if not exists viagens.viagens (
+  id        uuid primary key default gen_random_uuid(),
+  nome      text not null,
+  destino   text,
+  inicio    date,
+  fim       date,
+  resumo    text,
+  capa      text,
+  criado_em timestamptz not null default now()
+);
+
+create table if not exists viagens.tarefas (
+  id        uuid primary key default gen_random_uuid(),
+  viagem_id uuid not null references viagens.viagens on delete cascade,
+  grupo     text,
+  titulo    text not null,
+  prazo     date,
+  nota      text,
+  feito     boolean not null default false,
+  feito_em  date,
+  feito_por text,
+  ordem     int not null default 0
+);
+
+create table if not exists viagens.custos (
+  id        uuid primary key default gen_random_uuid(),
+  viagem_id uuid not null references viagens.viagens on delete cascade,
+  item      text not null,
+  minimo    numeric,
+  maximo    numeric,
+  pago      numeric,
+  estimado  boolean not null default true,
+  ordem     int not null default 0
+);
+
+create table if not exists viagens.reservas (
+  id        uuid primary key default gen_random_uuid(),
+  viagem_id uuid not null references viagens.viagens on delete cascade,
+  tipo      text,
+  titulo    text not null,
+  situacao  text not null default 'a reservar',
+  data      date,
+  hora      text,
+  codigo    text,
+  contato   text,
+  link      text,
+  nota      text,
+  ordem     int not null default 0
+);
+
+create table if not exists viagens.dias (
+  id        uuid primary key default gen_random_uuid(),
+  viagem_id uuid not null references viagens.viagens on delete cascade,
+  data      date not null,
+  titulo    text,
+  local     text,
+  dica      text
+);
+
+create table if not exists viagens.atividades (
+  id        uuid primary key default gen_random_uuid(),
+  viagem_id uuid not null references viagens.viagens on delete cascade,
+  dia_id    uuid not null references viagens.dias on delete cascade,
+  hora      text,
+  texto     text not null,
+  destaque  boolean not null default false,
+  ordem     int not null default 0
+);
+
+create table if not exists viagens.fotos (
+  id          uuid primary key default gen_random_uuid(),
+  viagem_id   uuid not null references viagens.viagens on delete cascade,
+  dia_id      uuid references viagens.dias on delete cascade,
+  url         text not null,
+  legenda     text,
+  credito     text,
+  credito_url text,
+  ordem       int not null default 0
+);
+
+-- Só a API autenticada enxerga o schema; as regras abaixo decidem o resto.
+revoke all on schema viagens from anon;
+grant usage on schema viagens to authenticated;
+grant select on viagens.membros to authenticated;
+grant execute on function viagens.tem_acesso() to authenticated;
+
+alter table viagens.membros enable row level security;
+drop policy if exists quem_tem_acesso_le on viagens.membros;
+create policy quem_tem_acesso_le on viagens.membros for select to authenticated using (viagens.tem_acesso());
+
+do $$
+declare t text;
+begin
+  foreach t in array array['viagens','tarefas','custos','reservas','dias','atividades','fotos'] loop
+    execute format('grant select, insert, update, delete on viagens.%I to authenticated', t);
+    execute format('alter table viagens.%I enable row level security', t);
+    execute format('drop policy if exists quem_tem_acesso on viagens.%I', t);
+    execute format('create policy quem_tem_acesso on viagens.%I for all to authenticated using (viagens.tem_acesso()) with check (viagens.tem_acesso())', t);
+    begin
+      execute format('alter publication supabase_realtime add table viagens.%I', t);
+    exception when duplicate_object then null;
+    end;
+  end loop;
+end $$;
+
+-- Fotos enviadas pelo celular: bucket público com nomes aleatórios (quem tem o endereço vê a foto);
+-- só quem tem acesso ao portal envia ou apaga.
+insert into storage.buckets (id, name, public) values ('viagens-fotos', 'viagens-fotos', true)
+on conflict (id) do nothing;
+
+drop policy if exists viagens_fotos_envio on storage.objects;
+create policy viagens_fotos_envio on storage.objects for insert to authenticated
+  with check (bucket_id = 'viagens-fotos' and viagens.tem_acesso());
+drop policy if exists viagens_fotos_apaga on storage.objects;
+create policy viagens_fotos_apaga on storage.objects for delete to authenticated
+  using (bucket_id = 'viagens-fotos' and viagens.tem_acesso());

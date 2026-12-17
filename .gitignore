@@ -31,3 +31,7 @@ reqs.txt
 
 # Arquivos de versão do npm: o projeto usa pnpm
 package-lock.json
+
+# Portal de viagens: dados pessoais nunca entram no repositório
+viagens/privado/
+viagens/config.local.js

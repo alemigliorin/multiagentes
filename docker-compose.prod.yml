@@ -40,6 +40,15 @@ services:
     networks:
       - nginx-proxy
 
+  viagens:
+    # Portal de viagens da família (viagens.migliorinlabs.cloud): site estático; Supabase já vai dentro da imagem
+    image: ghcr.io/alemigliorin/multiagentes-viagens:${VERSAO:?defina VERSAO}
+    restart: unless-stopped
+    expose:
+      - "80"
+    networks:
+      - nginx-proxy
+
 
 networks:
   nginx-proxy:
