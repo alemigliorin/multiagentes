@@ -94,6 +94,7 @@ def test_pedido_leva_tarefa_data_de_hoje_e_viagem():
     assert "checklist de preparação" in texto
     assert "Hoje é 2026-12-17" in texto
     assert '"destino": "Montevidéu"' in texto and "2027-03-10" in texto
+    assert "não repita" in texto and "- tarefa: Conferir RG" in texto
 
 
 async def test_planejador_busca_e_devolve_analise_estruturada():

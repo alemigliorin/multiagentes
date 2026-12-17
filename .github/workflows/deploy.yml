@@ -112,6 +112,7 @@ jobs:
             VERSAO=${{ github.sha }}
             SUPABASE_URL=${{ github.event_name != 'pull_request' && vars.NEXT_PUBLIC_SUPABASE_URL || '' }}
             SUPABASE_KEY=${{ github.event_name != 'pull_request' && vars.NEXT_PUBLIC_SUPABASE_ANON_KEY || '' }}
+            API_URL=${{ github.event_name != 'pull_request' && vars.NEXT_PUBLIC_API_URL || '' }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha,scope=viagens
           cache-to: type=gha,mode=max,scope=viagens

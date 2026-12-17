@@ -54,6 +54,31 @@ async function criarApi() {
       async salvar(t, row) { ok(await sb.from(t).upsert(row)); },
       async salvarVarios(t, rows) { if (rows.length) ok(await sb.from(t).upsert(rows)); },
       async apagar(t, id) { ok(await sb.from(t).delete().eq('id', id)); },
+      // Planejador de Viagens, no backend do Multiagentes: lê a resposta em streaming (SSE) e repassa cada evento
+      async analisar(viagemId, tipo, aoEvento, sinal) {
+        const chamar = async () => fetch(`${CONFIG.apiUrl.replace(/\/$/, '')}/v2/viagens/${encodeURIComponent(viagemId)}/analise`, {
+          method: 'POST', signal: sinal, body: JSON.stringify({ tipo }),
+          headers: { Authorization: 'Bearer ' + (await this.sessao())?.access_token, 'Content-Type': 'application/json' },
+        });
+        let r = await chamar();
+        if (r.status === 403) { await sb.auth.refreshSession(); r = await chamar(); } // permissão dada depois do login
+        if (!r.ok) {
+          const detalhe = await r.json().then((j) => (typeof j.detail === 'string' ? j.detail : ''), () => '');
+          throw new Error(detalhe || `erro ${r.status}`);
+        }
+        const leitor = r.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await leitor.read(); if (done) break;
+          buf += value.replace(/\r\n/g, '\n');
+          for (let i; (i = buf.indexOf('\n\n')) >= 0;) {
+            const bloco = buf.slice(0, i); buf = buf.slice(i + 2);
+            let ev = 'message', dado = '';
+            for (const l of bloco.split('\n')) { if (l.startsWith('event:')) ev = l.slice(6).trim(); else if (l.startsWith('data:')) dado += l.slice(5).trim(); }
+            if (dado) aoEvento(ev, JSON.parse(dado));
+          }
+        }
+      },
       async enviarFoto(blob) {
         const p = uid() + '.jpg';
         ok(await sb.storage.from('viagens-fotos').upload(p, blob, { contentType: 'image/jpeg' }));
@@ -301,7 +326,7 @@ async function telaViagem(id, aba) {
   app.innerHTML = `<section class="hero" style="${v.capa ? `background-image:url('${esc(v.capa)}')` : ''}"><div class="wrap">
       <h1>${esc(v.nome)}</h1><p>${esc(v.destino || '')}${v.destino ? ' · ' : ''}${esc(dataLonga(v.inicio))}${v.fim ? ' a ' + esc(dataLonga(v.fim)) : ''}</p>
       ${v.resumo ? `<p>${esc(v.resumo)}</p>` : ''}<div class="cont">${cont}</div>
-      <div class="acoes"><button id="ed-v">Editar viagem</button><button id="exp">Exportar</button></div></div></section>
+      <div class="acoes">${temPlanejador() ? '<button id="rev">Revisar viagem</button>' : ''}<button id="ed-v">Editar viagem</button><button id="exp">Exportar</button></div></div></section>
     <nav class="abas" aria-label="Seções"><div class="wrap">${ABAS.map(([k, n]) => `<a href="#/v/${id}/${k}"${k === aba ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</div></nav>
     <div class="wrap corpo" id="corpo"></div>`;
   $('#ed-v').onclick = async () => {
@@ -309,6 +334,7 @@ async function telaViagem(id, aba) {
     if (r.acao === 'salvar' && (await salvar('viagens', { ...v, ...r.dados }))) recarregar();
     if (r.acao === 'apagar' && confirm(`Apagar a viagem "${v.nome}" inteira, com tarefas, custos, reservas e roteiro?`) && (await apagar('viagens', v.id))) { S.atual = null; location.hash = '#/'; }
   };
+  if ($('#rev')) $('#rev').onclick = () => planejador('revisao');
   $('#exp').onclick = () => {
     const out = { versao: 1, viagem: v }; TABELAS.forEach((t) => (out[t] = D[t]));
     const b = new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' });
@@ -349,7 +375,7 @@ function abaPreparativos(D) {
   $('#corpo').innerHTML = `<div class="prog"><div class="big">${pct}%</div><span>${feitas} de ${ts.length} tarefas concluídas</span><div class="bar"><div style="width:${pct}%"></div></div></div>
     ${abertas.length ? `<div class="prox">Próximo prazo: ${esc(abertas[0].titulo)} · até ${ddmm(abertas[0].prazo)}<small>${atras ? atras + ' atrasada(s) · ' : ''}${semana7} vencem nos próximos 7 dias</small></div>` : ts.length && feitas === ts.length ? '<div class="prox">Tudo pronto. Boa viagem!</div>' : ''}
     <div class="grupos">${grupos.map((g) => `<div class="grp"><h3>${esc(g)}</h3>${ts.filter((t) => (t.grupo || 'Geral') === g).map(linha).join('')}</div>`).join('')}</div>
-    <button class="pri add" id="nt">Nova tarefa</button>`;
+    <div class="botoes-fim"><button class="pri add" id="nt">Nova tarefa</button>${temPlanejador() ? '<button class="add" id="ck">Gerar checklist</button>' : ''}</div>`;
   $('#corpo').onchange = async (e) => {
     const box = e.target.closest('.tarefa input'); if (!box) return;
     const t = D.tarefas.find((x) => x.id === box.closest('.tarefa').dataset.id);
@@ -359,6 +385,7 @@ function abaPreparativos(D) {
   };
   $('#corpo').onclick = async (e) => {
     const listas = { grupos };
+    if (e.target.closest('#ck')) return planejador('checklist');
     if (e.target.closest('#nt')) {
       const r = await editar('tarefas', {}, { titulo: 'Nova tarefa', novo: true, listas });
       if (r.acao === 'salvar' && (await salvar('tarefas', { id: uid(), viagem_id: D.viagem.id, feito: false, ordem: proxOrdem(ts), ...r.dados }))) recarregar();
@@ -370,6 +397,56 @@ function abaPreparativos(D) {
     if (r.acao === 'salvar' && (await salvar('tarefas', { ...t, ...r.dados }))) recarregar();
     if (r.acao === 'apagar' && (await apagar('tarefas', t.id))) recarregar();
   };
+}
+
+// Planejador de Viagens: o agente só propõe; cada proposta vira tarefa se alguém clicar
+const temPlanejador = () => Boolean(api.analisar && CONFIG.apiUrl);
+const linkSeguro = (u) => /^https?:\/\//i.test(u || '');
+const GRAVIDADE = { alta: 'Importante', media: 'Atenção', baixa: 'Sugestão' };
+
+async function planejador(tipo) {
+  const D = S.atual; if (!D) return;
+  const v = D.viagem;
+  const dlg = $('#dlg'), f = $('form', dlg);
+  const titulo = tipo === 'revisao' ? 'Revisão da viagem' : 'Checklist de preparação';
+  const acao = tipo === 'revisao' ? 'Criar tarefa' : 'Adicionar às tarefas';
+  f.innerHTML = `<h2>${titulo}</h2><div class="plan" aria-live="polite"><p class="andamento">O Planejador está analisando a viagem. Leva até um ou dois minutos.</p><ul class="buscas"></ul></div>
+    <div class="acoes"><span></span><button value="fechar" class="pri">Fechar</button></div>`;
+  f.onsubmit = null;
+  const area = $('.plan', f);
+  const parar = new AbortController();
+  let criadas = 0;
+  dlg.onclose = () => { parar.abort(); f.innerHTML = ''; if (criadas) recarregar(); };
+  dlg.returnValue = '';
+  dlg.showModal();
+
+  const mostrar = (d) => {
+    area.innerHTML = `<p>${esc(d.resumo)}</p>` + (d.itens.length ? `<ul class="propostas">${d.itens.map((it, i) => `<li class="g-${esc(it.gravidade)}">
+        <div class="pt"><b>${esc(it.titulo)}</b><span class="tag g-${esc(it.gravidade)}">${esc(GRAVIDADE[it.gravidade] || it.gravidade)}</span>${it.confirmado ? '' : '<span class="tag nc">não confirmado</span>'}</div>
+        <p>${esc(it.detalhe)}</p>
+        <small>${esc(it.grupo || '')}${it.prazo ? ' · até ' + esc(ddmm(it.prazo)) : ''}${linkSeguro(it.fonte) ? ` · <a href="${esc(it.fonte)}" target="_blank" rel="noopener noreferrer">fonte</a>` : ''}</small>
+        <button type="button" data-i="${i}">${acao}</button></li>`).join('')}</ul>` : '<p>Nada a apontar.</p>');
+    area.onclick = async (e) => {
+      const b = e.target.closest('[data-i]'); if (!b) return;
+      const it = d.itens[b.dataset.i];
+      b.disabled = true;
+      const nota = [it.detalhe, linkSeguro(it.fonte) ? 'Fonte: ' + it.fonte : '', it.confirmado ? '' : 'Não confirmado no órgão oficial: confira antes.'].filter(Boolean).join(' ');
+      const tarefa = { id: uid(), viagem_id: v.id, grupo: it.grupo || null, titulo: String(it.titulo).slice(0, 200), prazo: /^\d{4}-\d{2}-\d{2}$/.test(it.prazo || '') ? it.prazo : null, nota, feito: false, ordem: proxOrdem(D.tarefas) + criadas };
+      if (await salvar('tarefas', tarefa)) { criadas++; b.textContent = 'Criada'; } else b.disabled = false;
+    };
+  };
+
+  try {
+    let terminou = false;
+    await api.analisar(v.id, tipo, (ev, d) => {
+      if (ev === 'busca') $('.buscas', area)?.insertAdjacentHTML('beforeend', `<li>Pesquisando: ${esc(d.consulta)}</li>`);
+      if (ev === 'resultado') { terminou = true; mostrar(d); }
+      if (ev === 'erro') { terminou = true; area.innerHTML = `<p>${esc(d.mensagem)} Tente de novo em instantes.</p>`; }
+    }, parar.signal);
+    if (!terminou && dlg.open) area.innerHTML = '<p>A análise foi interrompida. Tente de novo.</p>';
+  } catch (e) {
+    if (e.name !== 'AbortError' && dlg.open) area.innerHTML = `<p>Não foi possível analisar: ${esc(e.message)}</p>`;
+  }
 }
 
 // Custos

@@ -49,6 +49,13 @@ def criar_planejador(modelo: BaseChatModel | None = None, ferramentas: list | No
     )
 
 
+def _ja_na_viagem(viagem: dict) -> str:
+    """Tarefas e reservas em lista curta: o modelo compara melhor com ela do que com o JSON inteiro."""
+    linhas = [f"- tarefa{' (feita)' if t.get('feito') else ''}: {t['titulo']}" for t in viagem.get("tarefas") or []]
+    linhas += [f"- reserva ({r.get('situacao')}): {r['titulo']}" for r in viagem.get("reservas") or []]
+    return "\n".join(linhas) or "- (nada ainda)"
+
+
 def pedido_de_analise(tipo: TipoAnalise, viagem: dict, hoje: date) -> str:
     dados = json.dumps(viagem, ensure_ascii=False, default=str)
-    return f"{TIPOS[tipo]}\n\nHoje é {hoje.isoformat()}.\n\nDados da viagem (JSON):\n{dados}"
+    return f"{TIPOS[tipo]}\n\nHoje é {hoje.isoformat()}.\n\nJá está na viagem (não repita nada disto, nem com outras palavras):\n{_ja_na_viagem(viagem)}\n\nDados da viagem (JSON):\n{dados}"

@@ -12,11 +12,12 @@ FROM nginx:1.29-alpine
 ARG VERSAO=local
 ARG SUPABASE_URL=""
 ARG SUPABASE_KEY=""
+ARG API_URL=""
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY index.html app.js estilo.css manifest.webmanifest icone-180.png icone-192.png icone-512.png /usr/share/nginx/html/
 COPY fotos /usr/share/nginx/html/fotos
 COPY --from=preparo /preparo/node_modules/@supabase/supabase-js/dist/umd/supabase.js /usr/share/nginx/html/vendor/supabase.js
-# Sem as variáveis (build de PR), o site abre em modo demonstração
-RUN printf "export const CONFIG = { supabaseUrl: '%s', supabaseKey: '%s' };\n" "$SUPABASE_URL" "$SUPABASE_KEY" > /usr/share/nginx/html/config.js \
+# Sem as variáveis (build de PR), o site abre em modo demonstração; sem API_URL, sem os botões do Planejador
+RUN printf "export const CONFIG = { supabaseUrl: '%s', supabaseKey: '%s', apiUrl: '%s' };\n" "$SUPABASE_URL" "$SUPABASE_KEY" "$API_URL" > /usr/share/nginx/html/config.js \
  && printf '%s\n' "$VERSAO" > /usr/share/nginx/html/versao.txt
 HEALTHCHECK --interval=10s --timeout=5s --retries=3 CMD wget -qO /dev/null http://127.0.0.1/versao.txt || exit 1

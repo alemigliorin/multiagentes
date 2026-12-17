@@ -80,7 +80,7 @@ Base de roteiros do Copywriter.
 
 ### Portal de viagens
 
-Exige a permissão `viagens` (não a `multiagentes`): quem só usa o portal não acessa o chat.
+Exige a permissão `viagens` (não a `multiagentes`): quem só usa o portal não acessa o chat. No portal, os botões **Revisar viagem** e **Gerar checklist** chamam esta rota; cada proposta vira tarefa só quando alguém clica em **Criar tarefa** (veja [viagens/README.md](../viagens/README.md)). A CSP do portal (`viagens/nginx.conf`) libera `https://api.migliorinlabs.cloud`: se o endereço da API mudar, mude lá também.
 
 **`POST /v2/viagens/{viagem_id}/analise`** — corpo `{"tipo": "revisao" | "checklist"}`. O backend lê a viagem com as claims do token de quem pediu (as regras de acesso do schema `viagens` valem como no navegador); sem acesso ou inexistente → `404`. Responde em streaming (SSE):
 
