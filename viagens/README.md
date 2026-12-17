@@ -36,3 +36,13 @@ Nada pessoal entra no repositório, que é público: os dados ficam só no Supab
 ## Backup
 
 O botão **Exportar** de cada viagem baixa um JSON completo. O mesmo arquivo pode ser reimportado (**Importar**) ou servir de modelo para a próxima viagem.
+
+Os dois botões só aparecem para o administrador: a conta com `"viagens_admin": true` no `app_metadata`, campo que só o servidor altera. No SQL Editor:
+
+```sql
+update auth.users
+set raw_app_meta_data = raw_app_meta_data || '{"viagens_admin": true}'::jsonb
+where email = 'pessoa@exemplo.com';
+```
+
+Vale no próximo token (ao entrar de novo, ou em até 1 hora). É uma restrição só de interface: quem tem acesso ao portal continua vendo e editando tudo pelas telas, inclusive códigos de reserva. O arquivo exportado leva esses códigos: guarde-o como documento pessoal.

@@ -7,6 +7,9 @@
 --   set raw_app_meta_data = raw_app_meta_data || '{"apps": ["viagens"]}'::jsonb
 --   where email = 'pessoa@exemplo.com';
 -- Isso substitui a lista: para manter outros apps, liste todos (por exemplo ["multiagentes", "viagens"]).
+-- Administrador do portal (só mostra Exportar e Importar; não muda o acesso aos dados):
+--   update auth.users set raw_app_meta_data = raw_app_meta_data || '{"viagens_admin": true}'::jsonb
+--   where email = 'pessoa@exemplo.com';
 -- Depois: Project Settings > Data API > Exposed schemas: incluir "viagens" (uma vez).
 -- Para um agente que só consulta (sem gravar nada), use "viagens-leitura" no lugar de "viagens":
 -- veja o bloco "Leitura só" no fim deste arquivo.
