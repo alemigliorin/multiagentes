@@ -44,7 +44,9 @@ async function criarApi() {
         if (!temAcesso(s)) s = (await sb.auth.refreshSession()).data.session || s;
         if (!temAcesso(s)) return { email: s.user.email, nome: null, acesso: false };
         const m = ok(await sb.from('membros').select('nome').eq('email', s.user.email.toLowerCase()).maybeSingle());
-        return { email: s.user.email, nome: m?.nome || null, acesso: true };
+        // Exportar e Importar ficam só para o administrador: marca viagens_admin no app_metadata, que só o servidor altera.
+        // É só interface: quem tem acesso já vê e edita tudo pelas telas.
+        return { email: s.user.email, nome: m?.nome || null, acesso: true, admin: s.user.app_metadata?.viagens_admin === true };
       },
       async listar(t, filtro = {}) {
         let q = sb.from(t).select('*');
@@ -101,7 +103,7 @@ async function criarApi() {
     modo: 'demo',
     aoMudarSessao() {},
     async sessao() { return { demo: true }; },
-    async eu() { return { email: 'demo', nome: 'Você', acesso: true }; },
+    async eu() { return { email: 'demo', nome: 'Você', acesso: true, admin: true }; },
     async sair() {},
     async listar(t, f = {}) { return (ler()[t] || []).filter((r) => Object.entries(f).every(([k, v]) => r[k] === v)); },
     async salvar(t, row) { const d = ler(); upsert(d, t, row); gravar(d); },
@@ -272,7 +274,7 @@ async function telaInicio() {
       <p>${esc(v.destino || '')}${v.destino ? ' · ' : ''}${esc(dataLonga(v.inicio))}${v.fim ? ' a ' + esc(dataLonga(v.fim)) : ''}</p><p><b>${esc(situacaoViagem(v))}</b>${ts.length ? ` · ${f} de ${ts.length} tarefas` : ''}</p>
       ${ts.length ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ''}</div></a>`;
   };
-  app.innerHTML = `<div class="wrap"><div class="cab"><h1>Nossas viagens</h1><div class="acoes"><button class="pri" id="nova">Nova viagem</button><label class="btn">Importar<input type="file" id="imp" accept="application/json,.json" hidden></label></div></div>
+  app.innerHTML = `<div class="wrap"><div class="cab"><h1>Nossas viagens</h1><div class="acoes"><button class="pri" id="nova">Nova viagem</button>${eu?.admin ? '<label class="btn">Importar<input type="file" id="imp" accept="application/json,.json" hidden></label>' : ''}</div></div>
     ${futuras.length ? `<p class="secao">Próximas</p><div class="cards">${futuras.map(card).join('')}</div>` : '<div class="vazio">Nenhuma viagem planejada ainda. Comece em "Nova viagem".</div>'}
     ${passadas.length ? `<p class="secao">Já fizemos</p><div class="cards">${passadas.map(card).join('')}</div>` : ''}<p style="height:40px"></p></div>`;
   $('#nova').onclick = async () => {
@@ -281,7 +283,7 @@ async function telaInicio() {
     const v = { id: uid(), ...r.dados };
     if (await salvar('viagens', v)) location.hash = `#/v/${v.id}`;
   };
-  $('#imp').onchange = async (e) => {
+  if ($('#imp')) $('#imp').onchange = async (e) => {
     const arq = e.target.files[0]; if (!arq) return;
     try { const id = await importar(JSON.parse(await arq.text())); aviso('Viagem importada.'); location.hash = `#/v/${id}`; }
     catch (err) { aviso('Não foi possível importar: ' + err.message); }
@@ -326,7 +328,7 @@ async function telaViagem(id, aba) {
   app.innerHTML = `<section class="hero" style="${v.capa ? `background-image:url('${esc(v.capa)}')` : ''}"><div class="wrap">
       <h1>${esc(v.nome)}</h1><p>${esc(v.destino || '')}${v.destino ? ' · ' : ''}${esc(dataLonga(v.inicio))}${v.fim ? ' a ' + esc(dataLonga(v.fim)) : ''}</p>
       ${v.resumo ? `<p>${esc(v.resumo)}</p>` : ''}<div class="cont">${cont}</div>
-      <div class="acoes">${temPlanejador() ? '<button id="rev">Revisar viagem</button>' : ''}<button id="ed-v">Editar viagem</button><button id="exp">Exportar</button></div></div></section>
+      <div class="acoes">${temPlanejador() ? '<button id="rev">Revisar viagem</button>' : ''}<button id="ed-v">Editar viagem</button>${eu?.admin ? '<button id="exp">Exportar</button>' : ''}</div></div></section>
     <nav class="abas" aria-label="Seções"><div class="wrap">${ABAS.map(([k, n]) => `<a href="#/v/${id}/${k}"${k === aba ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</div></nav>
     <div class="wrap corpo" id="corpo"></div>`;
   $('#ed-v').onclick = async () => {
@@ -335,7 +337,7 @@ async function telaViagem(id, aba) {
     if (r.acao === 'apagar' && confirm(`Apagar a viagem "${v.nome}" inteira, com tarefas, custos, reservas e roteiro?`) && (await apagar('viagens', v.id))) { S.atual = null; location.hash = '#/'; }
   };
   if ($('#rev')) $('#rev').onclick = () => planejador('revisao');
-  $('#exp').onclick = () => {
+  if ($('#exp')) $('#exp').onclick = () => {
     const out = { versao: 1, viagem: v }; TABELAS.forEach((t) => (out[t] = D[t]));
     const b = new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' });
     const l = document.createElement('a'); l.href = URL.createObjectURL(b);
