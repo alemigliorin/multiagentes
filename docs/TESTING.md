@@ -28,6 +28,7 @@ backend/tests/
 │   ├── test_equipe.py
 │   ├── test_documentos.py
 │   ├── test_midia.py
+│   ├── test_planejador_viagens.py
 │   └── test_servidor.py
 └── unit/
     └── test_cors.py
@@ -40,7 +41,7 @@ backend/tests/
 - **Memória:** `InMemorySaver` no lugar do Postgres.
 - **Chaves:** a fixture autouse `sem_chaves_reais` troca as chaves das configurações por valores falsos, porque `settings` já carregou o `.env` real quando o teste começa.
 - **Login:** `tests/api_v2/tokens.py` gera uma chave EC na hora e assina tokens no mesmo formato do Supabase; a busca das chaves públicas é substituída por `JwksFalso`.
-- **Dados:** cada repositório tem uma versão em memória com a mesma interface (`ConversasEmMemoria`, `TranscricoesEmMemoria`, `DocumentosEmMemoria`, `MidiasEmMemoria`, `ArmazemEmMemoria`), injetada em `criar_app(...)` ou nas ferramentas.
+- **Dados:** cada repositório tem uma versão em memória com a mesma interface (`ConversasEmMemoria`, `TranscricoesEmMemoria`, `DocumentosEmMemoria`, `MidiasEmMemoria`, `ArmazemEmMemoria`, `ViagensEmMemoria`), injetada em `criar_app(...)` ou nas ferramentas.
 - **Serviços externos:** `EmbeddingsFalsos` (determinísticos), `GeradorFalso` (imagem e vídeo) e `TranscritorFalso`.
 
 ### Como rodar
@@ -57,11 +58,12 @@ uv run pytest tests/grafo/test_midia.py -k video
 | Módulo | Tipo | Casos |
 |--------|------|-------|
 | `config/cors.py` | Unit (`tests/unit/`) | 10 |
-| `api_v2/` — validação de token, permissão por app, limites de uso, registro de conversas | Unit (`tests/api_v2/`) | 22 |
+| `api_v2/` — validação de token, permissão por app, limites de uso (por minuto e diário), registro de conversas | Unit (`tests/api_v2/`) | 25 |
 | `grafo/` — orquestrador, delegação, memória, troca de modelo, busca | Unit (`test_orquestrador.py`, `test_busca.py`, `test_modelos.py`) | 14 |
 | `grafo/equipe.py`, `dados/transcricoes.py`, importação de transcrições | Unit (`tests/grafo/test_equipe.py`) | 6 |
 | Documentos: leitura de PDF, trechos, busca por usuário, rotas, limites de upload | Unit + Integration (`tests/grafo/test_documentos.py`) | 10 |
 | Mídia e transcrições: imagem, vídeo em etapas, isolamento por usuário, sem chave, rotas | Unit + Integration (`tests/grafo/test_midia.py`) | 11 |
+| Planejador de Viagens: busca e resposta estruturada, rota de análise (permissão `viagens`, 404, validação, limite diário, erro, CORS do portal) | Unit + Integration (`tests/grafo/test_planejador_viagens.py`) | 12 |
 | `main.py` — login obrigatório, isolamento entre usuários, eventos SSE, validação, limites, CORS, versão no `/health`, 403 sem permissão | Integration (`tests/grafo/test_servidor.py`) | 21 |
 
 ### Próximos testes a implementar

@@ -39,6 +39,11 @@ CORS_ORIGINS=http://localhost:3000,https://multiagentes.migliorinlabs.cloud
 ORCHESTRATOR_MODEL_ID=gpt-5.4-mini   # orquestrador, se o usuário não escolher outro
 DEFAULT_MODEL_ID=gpt-5.4-nano        # especialistas
 
+# Portal de viagens (opcionais; os padrões servem para produção)
+VIAGENS_ORIGEM=https://viagens.migliorinlabs.cloud   # somada às CORS_ORIGINS
+VIAGENS_MODEL_ID=gpt-5.4-mini                        # Planejador de Viagens
+VIAGENS_LIMITE_DIARIO=20                             # análises por usuário a cada 24 h
+
 # LangSmith (opcional): envia o conteúdo das conversas para o painel da LangChain
 LANGSMITH_TRACING=false
 LANGSMITH_API_KEY=

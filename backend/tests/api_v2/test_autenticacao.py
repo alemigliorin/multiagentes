@@ -76,3 +76,13 @@ def test_conta_sem_permissao_do_multiagentes_e_recusada(chave, verificador, app_
 
 def test_conta_com_mais_de_um_app_e_aceita(chave, verificador):
     assert verificador.verificar(chave.token(app_metadata={"apps": ["viagens", "multiagentes"]})).id == USUARIO_A
+
+
+def test_permissao_e_conferida_por_app(chave, verificador):
+    so_viagens = chave.token(app_metadata={"apps": ["viagens"]})
+    usuario = verificador.verificar(so_viagens, "viagens")
+    assert usuario.claims["app_metadata"] == {"apps": ["viagens"]}  # repassadas ao Postgres para o RLS
+    with pytest.raises(SemAcesso):
+        verificador.verificar(so_viagens)  # o padrão continua sendo o Multiagentes
+    with pytest.raises(SemAcesso):
+        verificador.verificar(chave.token(), "viagens")

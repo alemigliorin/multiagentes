@@ -26,5 +26,10 @@ class Settings(BaseSettings):
     DEFAULT_MODEL_ID: str = "gpt-5.4-nano"
     ORCHESTRATOR_MODEL_ID: str = "gpt-5.4-mini"
 
+    # Portal de viagens (Planejador de Viagens)
+    VIAGENS_ORIGEM: str = "https://viagens.migliorinlabs.cloud"  # somada às CORS_ORIGINS: o .env da VPS não precisa mudar
+    VIAGENS_MODEL_ID: str = "gpt-5.4-mini"
+    VIAGENS_LIMITE_DIARIO: int = 20
+
 
 settings = Settings()

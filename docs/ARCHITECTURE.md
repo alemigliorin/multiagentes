@@ -29,7 +29,7 @@ Supabase
        com permissão por app em app_metadata.apps (`multiagentes`, `viagens`)
 ```
 
-O portal de viagens (`viagens/`, `viagens.migliorinlabs.cloud`) é um site estático à parte: fala direto com o Supabase, sem passar pelo backend. Veja [viagens/README.md](../viagens/README.md).
+O portal de viagens (`viagens/`, `viagens.migliorinlabs.cloud`) é um site estático à parte: fala direto com o Supabase para os dados e só chama o backend para as análises do Planejador de Viagens (`POST /v2/viagens/{id}/analise`, permissão `viagens`). O backend lê a viagem assumindo o papel `authenticated` com as claims do token de quem pediu, então as regras de acesso do schema `viagens` valem também para ele; e só devolve propostas, que o portal grava se a pessoa aceitar. Veja [viagens/README.md](../viagens/README.md).
 
 ## Estrutura de Diretórios
 
@@ -42,7 +42,7 @@ backend/
 ├── api_v2/
 │   ├── autenticacao.py         # Valida o token do Supabase (ES256, chaves públicas via JWKS)
 │   ├── conversas.py            # Tabela langgraph.conversas: dono, título e datas
-│   └── limites.py              # 1 resposta por vez e 30 mensagens/min por usuário
+│   └── limites.py              # 1 resposta por vez e 30 mensagens/min; análises de viagem: 20 a cada 24 h
 ├── grafo/
 │   ├── modelos.py              # MODELOS aceitos (OpenAI/Anthropic) e obter_modelo(id)
 │   ├── memoria.py              # Abre o banco: checkpointer + repositórios + RLS (schema `langgraph`)
@@ -52,7 +52,8 @@ backend/
 │   ├── orquestrador.py         # Agente principal; uma ferramenta acionar_<nome> por especialista
 │   ├── especialistas/
 │   │   ├── base.py             # criar_especialista e ferramenta_de_delegacao
-│   │   └── pesquisador.py
+│   │   ├── pesquisador.py
+│   │   └── planejador_viagens.py # Planejador de Viagens: análise estruturada de uma viagem do portal
 │   ├── ferramentas/
 │   │   ├── busca.py            # busca_rapida / busca_profunda
 │   │   ├── transcricoes.py     # listar_criadores / roteiros_do_criador
@@ -66,14 +67,15 @@ backend/
 ├── dados/
 │   ├── transcricoes.py         # Tabela langgraph.transcricoes
 │   ├── documentos.py           # Tabelas langgraph.documentos e trechos (índice HNSW por cosseno)
-│   └── midias.py               # Tabela langgraph.midias, bucket `midia` e sua política
+│   ├── midias.py               # Tabela langgraph.midias, bucket `midia` e sua política
+│   └── viagens.py              # Lê uma viagem do schema `viagens` com as claims do usuário (RLS)
 ├── prompts/                    # Um .md por agente
 ├── scripts/
 │   ├── conversar.py            # Chat de terminal (faz login com a sua conta)
 │   └── migracoes/              # Importação das transcrições antigas (transcricoes.json)
 └── tests/
     ├── api_v2/                 # Token, limites, conversas
-    ├── grafo/                  # Orquestrador, equipe, documentos, mídia, servidor
+    ├── grafo/                  # Orquestrador, equipe, documentos, mídia, Planejador de Viagens, servidor
     └── unit/                   # CORS
 
 frontend/
