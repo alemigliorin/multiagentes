@@ -41,8 +41,9 @@ class LimitadorDiario:
 
     JANELA = 24 * 60 * 60
 
-    def __init__(self, por_dia: int = 20, duracao_maxima: float = 600, relogio=time.monotonic):
+    def __init__(self, por_dia: int = 20, duracao_maxima: float = 600, relogio=time.monotonic, rotulo: str = "análises"):
         self.por_dia = por_dia
+        self.rotulo = rotulo
         self.duracao_maxima = duracao_maxima
         self.relogio = relogio
         self._em_andamento: dict[str, float] = {}
@@ -52,12 +53,12 @@ class LimitadorDiario:
         agora = self.relogio()
         inicio = self._em_andamento.get(usuario_id)
         if inicio is not None and agora - inicio < self.duracao_maxima:
-            raise LimiteExcedido("Já existe uma análise em andamento. Aguarde ela terminar.")
+            raise LimiteExcedido("Já existe um pedido em andamento. Aguarde ele terminar.")
         recentes = self._recentes[usuario_id]
         while recentes and agora - recentes[0] >= self.JANELA:
             recentes.popleft()
         if len(recentes) >= self.por_dia:
-            raise LimiteExcedido(f"Limite de {self.por_dia} análises em 24 horas atingido. Tente de novo mais tarde.")
+            raise LimiteExcedido(f"Limite de {self.por_dia} {self.rotulo} em 24 horas atingido. Tente de novo mais tarde.")
         recentes.append(agora)
         self._em_andamento[usuario_id] = agora
 

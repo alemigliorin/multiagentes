@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     VIAGENS_ORIGEM: str = "https://viagens.migliorinlabs.cloud"  # somada às CORS_ORIGINS: o .env da VPS não precisa mudar
     VIAGENS_MODEL_ID: str = "gpt-5.4-mini"
     VIAGENS_LIMITE_DIARIO: int = 20
+    VIAGENS_CONVERSAS_DIA: int = 10  # montagem guiada (3c): conversas novas por pessoa em 24 horas
+    VIAGENS_MENSAGENS_DIA: int = 150  # montagem guiada: mensagens por pessoa em 24 horas (uma de cada vez)
+    VIAGENS_MENSAGENS_RASCUNHO: int = 60  # montagem guiada: mensagens da família por rascunho
 
 
 settings = Settings()

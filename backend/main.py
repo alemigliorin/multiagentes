@@ -16,7 +16,7 @@ import uvicorn
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic import BaseModel, Field
 from sse_starlette import EventSourceResponse
 
@@ -28,7 +28,9 @@ from config.settings import settings
 from dados.transcricoes import normalizar_criador
 from grafo.documentos import PdfInvalido, criar_embeddings, dividir_em_trechos, ler_pdf
 from grafo.equipe import Servicos
+from grafo.especialistas.condutor_viagem import LIMITE_MENSAGEM, conferir_fontes, criar_condutor, pedido_de_conversa, titulo_do_esboco
 from grafo.especialistas.leitor_confirmacao import LIMITE_TEXTO, criar_leitor, montar_resposta, pedido_de_leitura
+from grafo.especialistas.montador_viagem import MAX_DIAS, criar_montador, finalizar_plano, pedido_de_plano
 from grafo.especialistas.planejador_viagens import criar_planejador, pedido_de_analise
 from grafo.especialistas.sugestor_roteiro import criar_sugestor_roteiro, dias_a_sugerir, pedido_de_roteiro, propostas_de_roteiro
 from grafo.memoria import abrir_banco
@@ -56,6 +58,15 @@ class PedidoChat(BaseModel):
 
 class PedidoAnalise(BaseModel):
     tipo: Literal["revisao", "checklist", "roteiro"]
+
+
+class PedidoMensagem(BaseModel):
+    texto: str = Field(min_length=1, max_length=LIMITE_MENSAGEM)
+
+
+class PedidoPlano(BaseModel):
+    inicio: date
+    fim: date
 
 
 class PedidoConfirmacao(BaseModel):
@@ -128,6 +139,76 @@ async def _eventos_analise(agente, viagens, limitador: LimitadorDiario, usuario:
         limitador.finalizar(usuario.id)
 
 
+async def _eventos_conversa(agente, viagens, limitador: LimitadorDiario, usuario: Usuario, rascunho_id: str, conversa: dict, texto: str):
+    """Grava a mensagem da família, avisa cada busca, grava a resposta do Condutor com o esboço novo e a devolve."""
+    try:
+        autor = await viagens.registrar_mensagem(usuario.claims, rascunho_id, texto)
+        yield _evento("inicio", autor=autor)
+        hoje = datetime.now(FUSO_DA_FAMILIA).date()
+        mensagens = [*conversa["mensagens"], {"papel": "familia", "autor": autor, "texto": texto}]
+        pedido = pedido_de_conversa(conversa["rascunho"], mensagens, conversa["viajantes"], conversa["passadas"], hoje)
+        resultado, buscas, achados = None, [], []
+        async for passo in agente.astream({"messages": [HumanMessage(pedido)]}, {"recursion_limit": 20}, stream_mode="updates"):
+            for saida in passo.values():
+                if not isinstance(saida, dict):
+                    continue
+                for mensagem in saida.get("messages") or []:
+                    if isinstance(mensagem, ToolMessage) and mensagem.name == "busca_rapida":
+                        achados.append(str(mensagem.content))
+                    for chamada in getattr(mensagem, "tool_calls", None) or []:
+                        if chamada["name"] == "busca_rapida":
+                            buscas.append(chamada["args"].get("consulta", ""))
+                            yield _evento("busca", consulta=buscas[-1])
+                if saida.get("structured_response") is not None:
+                    resultado = saida["structured_response"]
+        if resultado is None:
+            raise RuntimeError("O Condutor terminou sem resposta")
+        conferido = conferir_fontes(resultado.esboco, achados, conversa["rascunho"].get("esboco") or {})
+        esboco = conferido.model_dump(mode="json", exclude_none=True)
+        titulo = titulo_do_esboco(resultado.esboco, conversa["rascunho"].get("titulo"))
+        await viagens.gravar_resposta(usuario.claims, rascunho_id, resultado.resposta, resultado.etapa, esboco, titulo, buscas)
+        yield _evento("resultado", resposta=resultado.resposta, etapa=resultado.etapa, esboco=esboco, titulo=titulo)
+        yield _evento("fim")
+    except Exception:
+        log.exception("Erro na conversa do rascunho %s", rascunho_id)
+        yield _evento("erro", mensagem="Não foi possível responder agora. Tente de novo.")
+    finally:
+        limitador.finalizar(usuario.id)
+
+
+async def _eventos_plano(agente, viagens, limitador: LimitadorDiario, usuario: Usuario, rascunho_id: str, conversa: dict, inicio: date, fim: date):
+    """Monta o plano completo a partir do esboço e o guarda no rascunho (esboco.plano). A viagem só nasce no portal, com Criar viagem."""
+    try:
+        yield _evento("inicio")
+        hoje = datetime.now(FUSO_DA_FAMILIA).date()
+        esboco = conversa["rascunho"].get("esboco") or {}
+        pedido = pedido_de_plano(esboco, inicio, fim, conversa["viajantes"], conversa["passadas"], hoje)
+        plano, achados = None, []
+        async for passo in agente.astream({"messages": [HumanMessage(pedido)]}, {"recursion_limit": 30}, stream_mode="updates"):
+            for saida in passo.values():
+                if not isinstance(saida, dict):
+                    continue
+                for mensagem in saida.get("messages") or []:
+                    if isinstance(mensagem, ToolMessage) and mensagem.name == "busca_rapida":
+                        achados.append(str(mensagem.content))
+                    for chamada in getattr(mensagem, "tool_calls", None) or []:
+                        if chamada["name"] == "busca_rapida":
+                            yield _evento("busca", consulta=chamada["args"].get("consulta", ""))
+                if saida.get("structured_response") is not None:
+                    plano = saida["structured_response"]
+        if plano is None:
+            raise RuntimeError("O Montador terminou sem plano")
+        pronto = finalizar_plano(plano, inicio, fim, achados, hoje)
+        await viagens.gravar_esboco(usuario.claims, rascunho_id, {**esboco, "inicio": inicio.isoformat(), "fim": fim.isoformat(), "plano": pronto})
+        yield _evento("resultado", plano=pronto)
+        yield _evento("fim")
+    except Exception:
+        log.exception("Erro ao montar o plano do rascunho %s", rascunho_id)
+        yield _evento("erro", mensagem="Não foi possível montar o plano agora. Tente de novo.")
+    finally:
+        limitador.finalizar(usuario.id)
+
+
 async def _sem_dias_a_sugerir():
     yield _evento("inicio", tipo="roteiro")
     yield _evento("resultado", resumo="Todos os dias da viagem já têm roteiro montado; não há dia vazio para sugerir.", itens=[], repetidas=0)
@@ -167,18 +248,24 @@ def criar_app(
     limitador_viagens: LimitadorDiario | None = None,
     leitor_confirmacao=None,
     sugestor_roteiro=None,
+    condutor=None,
+    montador=None,
+    limitador_conversas: LimitadorDiario | None = None,
+    limitador_mensagens: LimitadorDiario | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def ciclo_de_vida(app: FastAPI):
         app.state.verificador = verificador or VerificadorToken(settings.SUPABASE_URL)
         app.state.limitador = limitador or LimitadorUso()
         app.state.limitador_viagens = limitador_viagens or LimitadorDiario(settings.VIAGENS_LIMITE_DIARIO)
+        app.state.limitador_conversas = limitador_conversas or LimitadorDiario(settings.VIAGENS_CONVERSAS_DIA, rotulo="conversas novas")
+        app.state.limitador_mensagens = limitador_mensagens or LimitadorDiario(settings.VIAGENS_MENSAGENS_DIA, rotulo="mensagens")
         estado = app.state
         if grafo is not None:  # testes: usam só as peças injetadas, sem clientes de serviços reais
             estado.grafo, estado.conversas, estado.documentos, estado.midias, estado.transcricoes = grafo, conversas, documentos, midias, transcricoes
             estado.embeddings, estado.transcritor, estado.armazem = embeddings, transcritor, armazem
             estado.viagens, estado.planejador, estado.leitor_confirmacao = viagens, planejador, leitor_confirmacao
-            estado.sugestor_roteiro = sugestor_roteiro
+            estado.sugestor_roteiro, estado.condutor, estado.montador = sugestor_roteiro, condutor, montador
             yield
             return
         estado.embeddings = embeddings or criar_embeddings()
@@ -198,6 +285,8 @@ def criar_app(
             estado.viagens, estado.planejador = banco.viagens, planejador or criar_planejador()
             estado.leitor_confirmacao = leitor_confirmacao or criar_leitor()
             estado.sugestor_roteiro = sugestor_roteiro or criar_sugestor_roteiro()
+            estado.condutor = condutor or criar_condutor()
+            estado.montador = montador or criar_montador()
             yield
 
     app = FastAPI(title="Multiagentes (LangGraph)", lifespan=ciclo_de_vida)
@@ -349,6 +438,57 @@ def criar_app(
         finally:
             limitador.finalizar(usuario.id)
         return montar_resposta(leitura, viagem)
+
+    @app.post("/v2/viagens/rascunhos", status_code=201)
+    async def criar_rascunho(request: Request, usuario: Usuario = Depends(usuario_viagens)):
+        """Abre um rascunho de viagem nova (montagem guiada), compartilhado com a família. Conta no limite de conversas novas."""
+        limitador: LimitadorDiario = request.app.state.limitador_conversas
+        try:
+            limitador.iniciar(usuario.id)
+        except LimiteExcedido as e:
+            raise HTTPException(status_code=429, detail=str(e)) from e
+        finally:
+            limitador.finalizar(usuario.id)
+        return await request.app.state.viagens.criar_rascunho(usuario.claims)
+
+    @app.post("/v2/viagens/rascunhos/{rascunho_id}/mensagens")
+    async def conversar(rascunho_id: UUID, pedido: PedidoMensagem, request: Request, usuario: Usuario = Depends(usuario_viagens)):
+        """Uma mensagem da família ao Condutor. Responde em streaming e grava a conversa e o esboço novo no rascunho."""
+        estado = request.app.state
+        hoje = datetime.now(FUSO_DA_FAMILIA).date()
+        conversa = await estado.viagens.carregar_conversa(usuario.claims, str(rascunho_id), hoje)
+        if conversa is None:
+            raise HTTPException(status_code=404, detail="Rascunho não encontrado")
+        if conversa["rascunho"].get("situacao") != "aberto":
+            raise HTTPException(status_code=409, detail="Este rascunho já foi fechado.")
+        if sum(m["papel"] == "familia" for m in conversa["mensagens"]) >= settings.VIAGENS_MENSAGENS_RASCUNHO:
+            raise HTTPException(status_code=429, detail=f"Este rascunho chegou ao limite de {settings.VIAGENS_MENSAGENS_RASCUNHO} mensagens.")
+        limitador: LimitadorDiario = estado.limitador_mensagens
+        try:
+            limitador.iniciar(usuario.id)
+        except LimiteExcedido as e:
+            raise HTTPException(status_code=429, detail=str(e)) from e
+        return EventSourceResponse(_eventos_conversa(estado.condutor, estado.viagens, limitador, usuario, str(rascunho_id), conversa, pedido.texto.strip()))
+
+    @app.post("/v2/viagens/rascunhos/{rascunho_id}/plano")
+    async def montar_plano(rascunho_id: UUID, pedido: PedidoPlano, request: Request, usuario: Usuario = Depends(usuario_viagens)):
+        """Plano completo (roteiro, tarefas com documentos primeiro, reservas e custos) a partir do esboço, para revisar no portal."""
+        if pedido.fim < pedido.inicio or (pedido.fim - pedido.inicio).days >= MAX_DIAS:
+            raise HTTPException(status_code=422, detail=f"Datas inválidas: o fim vem depois do início e a viagem tem até {MAX_DIAS} dias.")
+        estado = request.app.state
+        conversa = await estado.viagens.carregar_conversa(usuario.claims, str(rascunho_id), datetime.now(FUSO_DA_FAMILIA).date())
+        if conversa is None:
+            raise HTTPException(status_code=404, detail="Rascunho não encontrado")
+        if conversa["rascunho"].get("situacao") != "aberto":
+            raise HTTPException(status_code=409, detail="Este rascunho já foi fechado.")
+        if not (conversa["rascunho"].get("esboco") or {}).get("destino"):
+            raise HTTPException(status_code=409, detail="Escolha o destino na conversa antes de montar o plano.")
+        limitador: LimitadorDiario = estado.limitador_viagens
+        try:
+            limitador.iniciar(usuario.id)
+        except LimiteExcedido as e:
+            raise HTTPException(status_code=429, detail=str(e)) from e
+        return EventSourceResponse(_eventos_plano(estado.montador, estado.viagens, limitador, usuario, str(rascunho_id), conversa, pedido.inicio, pedido.fim))
 
     @app.get("/v2/viagens/{viagem_id}/roteiro.pdf")
     async def roteiro_pdf(viagem_id: UUID, request: Request, dia: date | None = Query(default=None), usuario: Usuario = Depends(leitor_viagens)):

@@ -7,6 +7,7 @@ de quem pediu: as políticas de RLS do portal valem como valeriam no navegador.
 import json
 import re
 import unicodedata
+from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
@@ -32,6 +33,16 @@ returning id, origem, tipo, titulo, detalhe, grupo, gravidade, prazo, fonte, con
 SQL_CONF_RESERVAS = "select id, tipo, titulo, situacao, data from viagens.reservas where viagem_id = %s order by data nulls last, ordem"
 SQL_CONF_CUSTOS = "select id, item from viagens.custos where viagem_id = %s order by ordem"
 SQL_CONF_TAREFAS = "select id, grupo, titulo from viagens.tarefas where viagem_id = %s and not feito order by ordem"
+# Montagem guiada (3c)
+SQL_NOVO_RASCUNHO = "insert into viagens.rascunhos (criado_por) values (%s) returning id, titulo, etapa, esboco, situacao"
+SQL_RASCUNHO = "select id, titulo, etapa, esboco, situacao from viagens.rascunhos where id = %s"
+SQL_MENSAGENS = "select papel, autor, texto from viagens.mensagens where rascunho_id = %s order by criado_em"
+SQL_VIAJANTES = "select nome, papel, nascimento, observacoes from viagens.viajantes order by ordem, nome"
+SQL_PASSADAS = "select id, nome, destino, inicio, fim, resumo from viagens.viagens where fim < %s order by inicio desc limit 5"
+SQL_CUSTOS_PASSADAS = "select viagem_id, item, minimo, maximo, pago from viagens.custos where viagem_id = any(%s) order by ordem"
+SQL_NOVA_MENSAGEM = "insert into viagens.mensagens (rascunho_id, papel, autor, texto, buscas) values (%s, %s, %s, %s, %s)"
+SQL_ESBOCO = "update viagens.rascunhos set esboco = %s, atualizado_em = now() where id = %s"
+SQL_ATUALIZA_RASCUNHO = "update viagens.rascunhos set titulo = %s, etapa = %s, esboco = %s, atualizado_em = now() where id = %s"
 CAMPOS_PROPOSTA = ("tipo", "titulo", "detalhe", "grupo", "gravidade", "prazo", "fonte", "confirmado", "dados")
 
 
@@ -110,6 +121,53 @@ class ViagensPostgres:
                 return None
             return {**base, "reservas": await (await conn.execute(SQL_RESERVAS_ROTEIRO, (viagem_id,))).fetchall()}
 
+    async def criar_rascunho(self, claims: dict) -> dict:
+        async with self.pool.connection() as conn, conn.transaction():
+            await self._assumir(conn, claims)
+            return await (await conn.execute(SQL_NOVO_RASCUNHO, (await self._autor(conn, claims),))).fetchone()
+
+    async def carregar_conversa(self, claims: dict, rascunho_id: str, hoje) -> dict | None:
+        """Rascunho, mensagens, perfil da família e viagens passadas (com custos), ou None se o RLS não deixar."""
+        async with self.pool.connection() as conn, conn.transaction():
+            await self._assumir(conn, claims)
+            rascunho = await (await conn.execute(SQL_RASCUNHO, (rascunho_id,))).fetchone()
+            if rascunho is None:
+                return None
+            passadas = await (await conn.execute(SQL_PASSADAS, (hoje,))).fetchall()
+            custos = await (await conn.execute(SQL_CUSTOS_PASSADAS, ([v["id"] for v in passadas],))).fetchall()
+            for v in passadas:
+                v["custos"] = [c for c in custos if c["viagem_id"] == v["id"]]
+            return {
+                "rascunho": rascunho,
+                "mensagens": await (await conn.execute(SQL_MENSAGENS, (rascunho_id,))).fetchall(),
+                "viajantes": await (await conn.execute(SQL_VIAJANTES)).fetchall(),
+                "passadas": passadas,
+            }
+
+    async def registrar_mensagem(self, claims: dict, rascunho_id: str, texto: str) -> str:
+        """Grava a mensagem da família antes de chamar o agente: o outro membro já a vê pelo realtime. Devolve o autor."""
+        async with self.pool.connection() as conn, conn.transaction():
+            await self._assumir(conn, claims)
+            autor = await self._autor(conn, claims)
+            await conn.execute(SQL_NOVA_MENSAGEM, (rascunho_id, "familia", autor, texto, Jsonb([])))
+            return autor
+
+    async def gravar_resposta(self, claims: dict, rascunho_id: str, resposta: str, etapa: str, esboco: dict, titulo: str, buscas: list[str]):
+        async with self.pool.connection() as conn, conn.transaction():
+            await self._assumir(conn, claims)
+            await conn.execute(SQL_NOVA_MENSAGEM, (rascunho_id, "agente", "Condutor", resposta, Jsonb(buscas)))
+            await conn.execute(SQL_ATUALIZA_RASCUNHO, (titulo, etapa, Jsonb(esboco), rascunho_id))
+
+    async def gravar_esboco(self, claims: dict, rascunho_id: str, esboco: dict):
+        async with self.pool.connection() as conn, conn.transaction():
+            await self._assumir(conn, claims)
+            await conn.execute(SQL_ESBOCO, (Jsonb(esboco), rascunho_id))
+
+    @staticmethod
+    async def _autor(conn, claims: dict) -> str:
+        membro = await (await conn.execute(SQL_MEMBRO, (claims.get("email") or "",))).fetchone()
+        return (membro or {}).get("nome") or claims.get("email") or "família"
+
     @staticmethod
     async def _assumir(conn, claims: dict):
         await conn.execute("select set_config('request.jwt.claims', %s, true)", (json.dumps(claims),))
@@ -132,8 +190,10 @@ class ViagensPostgres:
 class ViagensEmMemoria:
     """Para testes: guarda viagens por id e só as entrega a quem tem a permissão `viagens`, como o RLS."""
 
-    def __init__(self, viagens: dict | None = None):
+    def __init__(self, viagens: dict | None = None, viajantes: list | None = None):
         self.viagens = viagens or {}
+        self.viajantes = viajantes or []
+        self.rascunhos: dict = {}
 
     async def carregar(self, claims: dict, viagem_id: str) -> dict | None:
         if "viagens" not in ((claims.get("app_metadata") or {}).get("apps") or []):
@@ -159,6 +219,42 @@ class ViagensEmMemoria:
         if viagem is None:
             return None
         return {**viagem, "tarefas": [t for t in viagem.get("tarefas") or [] if not t.get("feito")]}
+
+    # Montagem guiada (3c), com o mesmo critério de acesso do RLS (permissão `viagens`)
+    def _pode(self, claims: dict) -> bool:
+        return "viagens" in ((claims.get("app_metadata") or {}).get("apps") or [])
+
+    async def criar_rascunho(self, claims: dict) -> dict:
+        if not self._pode(claims):
+            raise PermissionError("sem acesso")
+        rascunho = {"id": str(uuid4()), "titulo": "Viagem nova", "etapa": "entender", "esboco": {}, "situacao": "aberto", "mensagens": []}
+        self.rascunhos[rascunho["id"]] = rascunho
+        return {k: v for k, v in rascunho.items() if k != "mensagens"}
+
+    async def carregar_conversa(self, claims: dict, rascunho_id: str, hoje) -> dict | None:
+        rascunho = self.rascunhos.get(rascunho_id) if self._pode(claims) else None
+        if rascunho is None:
+            return None
+        passadas = [{"id": i, **v} for i, v in self.viagens.items() if v.get("fim") and v["fim"] < hoje]
+        return {
+            "rascunho": {k: v for k, v in rascunho.items() if k != "mensagens"},
+            "mensagens": list(rascunho["mensagens"]),
+            "viajantes": list(self.viajantes),
+            "passadas": passadas,
+        }
+
+    async def registrar_mensagem(self, claims: dict, rascunho_id: str, texto: str) -> str:
+        autor = claims.get("email") or "família"
+        self.rascunhos[rascunho_id]["mensagens"].append({"papel": "familia", "autor": autor, "texto": texto})
+        return autor
+
+    async def gravar_resposta(self, claims: dict, rascunho_id: str, resposta: str, etapa: str, esboco: dict, titulo: str, buscas: list[str]):
+        r = self.rascunhos[rascunho_id]
+        r["mensagens"].append({"papel": "agente", "autor": "Condutor", "texto": resposta, "buscas": buscas})
+        r.update(titulo=titulo, etapa=etapa, esboco=esboco)
+
+    async def gravar_esboco(self, claims: dict, rascunho_id: str, esboco: dict):
+        self.rascunhos[rascunho_id]["esboco"] = esboco
 
     async def carregar_roteiro(self, claims: dict, viagem_id: str) -> dict | None:
         apps = (claims.get("app_metadata") or {}).get("apps") or []
