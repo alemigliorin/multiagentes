@@ -81,6 +81,19 @@ async function criarApi() {
           }
         }
       },
+      // Roteiro em PDF, gerado no backend a partir do banco (o mesmo arquivo que o Hermes pede)
+      async roteiroPdf(viagemId) {
+        const chamar = async () => fetch(`${CONFIG.apiUrl.replace(/\/$/, '')}/v2/viagens/${encodeURIComponent(viagemId)}/roteiro.pdf`, {
+          headers: { Authorization: 'Bearer ' + (await this.sessao())?.access_token },
+        });
+        let r = await chamar();
+        if (r.status === 403) { await sb.auth.refreshSession(); r = await chamar(); }
+        if (!r.ok) {
+          const detalhe = await r.json().then((j) => (typeof j.detail === 'string' ? j.detail : ''), () => '');
+          throw new Error(detalhe || `erro ${r.status}`);
+        }
+        return r.blob();
+      },
       async enviarFoto(blob) {
         const p = uid() + '.jpg';
         ok(await sb.storage.from('viagens-fotos').upload(p, blob, { contentType: 'image/jpeg' }));
@@ -328,7 +341,7 @@ async function telaViagem(id, aba) {
   app.innerHTML = `<section class="hero" style="${v.capa ? `background-image:url('${esc(v.capa)}')` : ''}"><div class="wrap">
       <h1>${esc(v.nome)}</h1><p>${esc(v.destino || '')}${v.destino ? ' · ' : ''}${esc(dataLonga(v.inicio))}${v.fim ? ' a ' + esc(dataLonga(v.fim)) : ''}</p>
       ${v.resumo ? `<p>${esc(v.resumo)}</p>` : ''}<div class="cont">${cont}</div>
-      <div class="acoes">${temPlanejador() ? '<button id="rev">Revisar viagem</button>' : ''}<button id="ed-v">Editar viagem</button>${eu?.admin ? '<button id="exp">Exportar</button>' : ''}</div></div></section>
+      <div class="acoes">${temPlanejador() ? '<button id="rev">Revisar viagem</button>' : ''}${temPdf() ? '<button id="pdf">Roteiro em PDF</button>' : ''}<button id="ed-v">Editar viagem</button>${eu?.admin ? '<button id="exp">Exportar</button>' : ''}</div></div></section>
     <nav class="abas" aria-label="Seções"><div class="wrap">${ABAS.map(([k, n]) => `<a href="#/v/${id}/${k}"${k === aba ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</div></nav>
     <div class="wrap corpo" id="corpo"></div>`;
   $('#ed-v').onclick = async () => {
@@ -337,6 +350,7 @@ async function telaViagem(id, aba) {
     if (r.acao === 'apagar' && confirm(`Apagar a viagem "${v.nome}" inteira, com tarefas, custos, reservas e roteiro?`) && (await apagar('viagens', v.id))) { S.atual = null; location.hash = '#/'; }
   };
   if ($('#rev')) $('#rev').onclick = () => planejador('revisao');
+  if ($('#pdf')) $('#pdf').onclick = () => baixarRoteiro(v);
   if ($('#exp')) $('#exp').onclick = () => {
     const out = { versao: 1, viagem: v }; TABELAS.forEach((t) => (out[t] = D[t]));
     const b = new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' });
@@ -403,6 +417,21 @@ function abaPreparativos(D) {
 
 // Planejador de Viagens: o agente só propõe; cada proposta vira tarefa se alguém clicar
 const temPlanejador = () => Boolean(api.analisar && CONFIG.apiUrl);
+const temPdf = () => Boolean(api.roteiroPdf && CONFIG.apiUrl);
+
+async function baixarRoteiro(v) {
+  const b = $('#pdf'); b.disabled = true; b.textContent = 'Gerando PDF…';
+  try {
+    const pdf = await api.roteiroPdf(v.id);
+    const l = document.createElement('a'); l.href = URL.createObjectURL(pdf);
+    l.download = 'roteiro-' + v.nome.toLowerCase().normalize('NFD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '') + '.pdf';
+    l.click(); setTimeout(() => URL.revokeObjectURL(l.href), 2000);
+  } catch (e) {
+    aviso('Não deu para gerar o PDF: ' + e.message);
+  } finally {
+    b.disabled = false; b.textContent = 'Roteiro em PDF';
+  }
+}
 const linkSeguro = (u) => /^https?:\/\//i.test(u || '');
 const GRAVIDADE = { alta: 'Importante', media: 'Atenção', baixa: 'Sugestão' };
 

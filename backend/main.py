@@ -7,20 +7,21 @@ import json
 import logging
 import os
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
 from sse_starlette import EventSourceResponse
 
-from api_v2.autenticacao import Usuario, VerificadorToken, usuario_atual, usuario_viagens
+from api_v2.autenticacao import Usuario, VerificadorToken, leitor_viagens, usuario_atual, usuario_viagens
 from api_v2.limites import LimitadorDiario, LimitadorUso, LimiteExcedido
+from api_v2.roteiro_pdf import gerar_roteiro, nome_do_arquivo
 from config.cors import parse_allowed_origins
 from config.settings import settings
 from dados.transcricoes import normalizar_criador
@@ -299,6 +300,22 @@ def criar_app(
         except LimiteExcedido as e:
             raise HTTPException(status_code=429, detail=str(e)) from e
         return EventSourceResponse(_eventos_analise(request.app.state.planejador, limitador, usuario, pedido.tipo, viagem))
+
+    @app.get("/v2/viagens/{viagem_id}/roteiro.pdf")
+    async def roteiro_pdf(viagem_id: UUID, request: Request, dia: date | None = Query(default=None), usuario: Usuario = Depends(leitor_viagens)):
+        """Roteiro em PDF (inteiro, ou só `dia`), com códigos e contatos das reservas. Serve ao portal e à conta de leitura do Hermes."""
+        viagem = await request.app.state.viagens.carregar_roteiro(usuario.claims, str(viagem_id))
+        if viagem is None:
+            raise HTTPException(status_code=404, detail="Viagem não encontrada")
+        try:
+            pdf = gerar_roteiro(viagem, dia, agora=datetime.now(FUSO_DA_FAMILIA))
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail="Esse dia não está no roteiro da viagem") from e
+        return Response(
+            pdf,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{nome_do_arquivo(viagem, dia)}"', "Cache-Control": "no-store"},
+        )
 
     return app
 

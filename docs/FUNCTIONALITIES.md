@@ -94,6 +94,8 @@ Exige a permissão `viagens` (não a `multiagentes`): quem só usa o portal não
 
 Cada item: `titulo`, `detalhe`, `grupo`, `gravidade` (`alta`, `media`, `baixa`), `prazo` (data ou `null`), `fonte` (link ou `null`), `confirmado`. Limite: uma análise por vez e `VIAGENS_LIMITE_DIARIO` (padrão 20) a cada 24 horas por usuário → `429`. O limite fica em memória e zera a cada deploy.
 
+**`GET /v2/viagens/{viagem_id}/roteiro.pdf`** — o roteiro em PDF, montado a partir do banco: capa com período, resumo, lista dos dias e todas as reservas, depois um dia por página com a programação e as reservas daquele dia. Com `?dia=AAAA-MM-DD`, só a página desse dia (dia fora da viagem → `404`; data inválida → `422`). Leva código e contato das reservas, que é o que se usa sem internet; não leva links (no papel não abrem), tarefas nem custos. Aceita a permissão `viagens` (botão **Roteiro em PDF** no portal) ou `viagens-leitura` (o Hermes, que pede o mesmo arquivo). Responde `application/pdf` com `Content-Disposition: attachment`. Gerado com fpdf2 e fontes padrão do PDF: acentos saem certos, emoji é descartado.
+
 ### Saúde
 
 **`GET /health`** — `{"status": "ok", "versao": "<commit>"}` (público). Em produção, `versao` é o commit da imagem no ar; localmente, `local`.

@@ -29,7 +29,7 @@ Supabase
        com permissão por app em app_metadata.apps (`multiagentes`, `viagens`)
 ```
 
-O portal de viagens (`viagens/`, `viagens.migliorinlabs.cloud`) é um site estático à parte: fala direto com o Supabase para os dados e só chama o backend para as análises do Planejador de Viagens (`POST /v2/viagens/{id}/analise`, permissão `viagens`). O backend lê a viagem assumindo o papel `authenticated` com as claims do token de quem pediu, então as regras de acesso do schema `viagens` valem também para ele; e só devolve propostas, que o portal grava se a pessoa aceitar. Veja [viagens/README.md](../viagens/README.md).
+O portal de viagens (`viagens/`, `viagens.migliorinlabs.cloud`) é um site estático à parte: fala direto com o Supabase para os dados e só chama o backend para as análises do Planejador de Viagens (`POST /v2/viagens/{id}/analise`, permissão `viagens`) e para o roteiro em PDF (`GET /v2/viagens/{id}/roteiro.pdf`, permissão `viagens` ou `viagens-leitura`). O backend lê a viagem assumindo o papel `authenticated` com as claims do token de quem pediu, então as regras de acesso do schema `viagens` valem também para ele; e só devolve propostas, que o portal grava se a pessoa aceitar. Veja [viagens/README.md](../viagens/README.md).
 
 ## Estrutura de Diretórios
 

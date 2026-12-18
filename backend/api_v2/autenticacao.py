@@ -15,7 +15,8 @@ PUBLICO = "authenticated"
 TOLERANCIA_RELOGIO = 30  # segundos: o relógio do Supabase e o do servidor nunca batem exatamente
 APP = "multiagentes"  # contas do mesmo Supabase servem a mais de um app; app_metadata.apps diz quais cada uma usa
 APP_VIAGENS = "viagens"
-NOMES_APPS = {APP: "Multiagentes", APP_VIAGENS: "portal de viagens"}
+APP_VIAGENS_LEITURA = "viagens-leitura"  # só leitura do roteiro e das reservas (conta do Hermes)
+NOMES_APPS = {APP: "Multiagentes", APP_VIAGENS: "portal de viagens", APP_VIAGENS_LEITURA: "portal de viagens"}
 
 
 class SemAcesso(Exception):
@@ -37,7 +38,9 @@ class VerificadorToken:
         self.emissor = f"{supabase_url.rstrip('/')}/auth/v1"
         self.cliente_jwks = cliente_jwks or jwt.PyJWKClient(f"{self.emissor}/.well-known/jwks.json", cache_keys=True, lifespan=3600)
 
-    def verificar(self, token: str, app: str = APP) -> Usuario:
+    def verificar(self, token: str, app: str | tuple[str, ...] = APP) -> Usuario:
+        """Aceita a conta que tenha `app` (ou qualquer um deles, se for uma tupla) em app_metadata.apps."""
+        aceitos = (app,) if isinstance(app, str) else app
         chave = self.cliente_jwks.get_signing_key_from_jwt(token).key
         dados = jwt.decode(
             token,
@@ -49,7 +52,7 @@ class VerificadorToken:
             options={"require": ["exp", "sub", "iss", "aud"]},
         )
         apps = (dados.get("app_metadata") or {}).get("apps") or []
-        if app not in apps:
+        if not any(a in apps for a in aceitos):
             raise SemAcesso(dados["sub"])
         return Usuario(id=dados["sub"], email=dados.get("email"), token=token, claims=dados)
 
@@ -61,15 +64,15 @@ def _nao_autorizado(detalhe: str) -> HTTPException:
     return HTTPException(status_code=401, detail=detalhe, headers={"WWW-Authenticate": "Bearer"})
 
 
-def exigir_app(app: str):
-    """Dependência que aceita só contas com a permissão `app` em app_metadata.apps."""
+def exigir_app(*apps: str):
+    """Dependência que aceita só contas com uma das permissões `apps` em app_metadata.apps."""
 
     async def usuario(request: Request, credenciais: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> Usuario:
         if credenciais is None:
             raise _nao_autorizado("Token de acesso ausente")
         verificador: VerificadorToken = request.app.state.verificador
         try:
-            return await asyncio.to_thread(verificador.verificar, credenciais.credentials, app)
+            return await asyncio.to_thread(verificador.verificar, credenciais.credentials, apps)
         except jwt.PyJWKClientConnectionError as e:
             log.error("Não foi possível obter as chaves públicas do Supabase: %s", e)
             raise HTTPException(status_code=503, detail="Serviço de autenticação indisponível") from e
@@ -77,11 +80,12 @@ def exigir_app(app: str):
             log.info("Token recusado: %s", e)
             raise _nao_autorizado("Token inválido ou expirado") from e
         except SemAcesso as e:
-            log.info("Conta sem acesso ao %s: %s", app, e)
-            raise HTTPException(status_code=403, detail=f"Sua conta não tem acesso ao {NOMES_APPS[app]}.") from e
+            log.info("Conta sem acesso a %s: %s", apps, e)
+            raise HTTPException(status_code=403, detail=f"Sua conta não tem acesso ao {NOMES_APPS[apps[0]]}.") from e
 
     return usuario
 
 
 usuario_atual = exigir_app(APP)
 usuario_viagens = exigir_app(APP_VIAGENS)
+leitor_viagens = exigir_app(APP_VIAGENS, APP_VIAGENS_LEITURA)  # roteiro em PDF: a família e o Hermes

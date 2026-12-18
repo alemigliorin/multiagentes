@@ -7,9 +7,10 @@ Mora neste repositório para usar o mesmo login, o mesmo Supabase e o mesmo depl
 - **Site estático, sem build:** `index.html`, `app.js`, `estilo.css`. O `supabase-js` entra na imagem, copiado do npm numa versão fixa (sem CDN).
 - **Dados:** schema `viagens` no Supabase do Multiagentes (`sql/schema.sql`), com regras de acesso no banco. Fotos enviadas pelo celular ficam no bucket público `viagens-fotos`, com nomes aleatórios.
 - **Login:** e-mail e senha, as mesmas contas do Multiagentes. Só entra quem tem `viagens` em `app_metadata.apps` (veja o topo do `sql/schema.sql`). A senha pode ser trocada pelo botão **Senha** e vale nos dois apps.
-- **Leitura por agentes:** uma conta com `viagens-leitura` (e sem `viagens`) lê viagens, dias, atividades e reservas e não grava nada. É a conta que o Hermes usa para responder no WhatsApp com o roteiro do dia. Veja o bloco "Leitura só" no fim do `sql/schema.sql`.
+- **Leitura por agentes:** uma conta com `viagens-leitura` (e sem `viagens`) lê viagens, dias, atividades, reservas e tarefas e não grava nada. É a conta que o Hermes usa para responder no WhatsApp com o roteiro do dia, as pendências e os lembretes de horário. Veja o bloco "Leitura só" no fim do `sql/schema.sql`.
 - **Publicação:** imagem `multiagentes-viagens` (nginx), montada e publicada pelo mesmo `deploy.yml`, com a mesma aprovação.
 - **Planejador de Viagens:** **Revisar viagem** (no topo da viagem) e **Gerar checklist** (em Preparativos) chamam o backend do Multiagentes (`apiUrl` no `config.js`; na imagem, a variável `NEXT_PUBLIC_API_URL`). O agente só propõe: cada proposta vira tarefa quando alguém clica em **Criar tarefa** ou **Adicionar às tarefas**, e quem grava é o portal, com a conta de quem clicou. Sem `apiUrl`, os botões não aparecem. Veja `docs/FUNCTIONALITIES.md` (Planejador de Viagens).
+- **Roteiro em PDF:** o botão no topo da viagem baixa o roteiro gerado no backend (capa com as reservas e um dia por página, com códigos e contatos). A conta de leitura do Hermes pede o mesmo arquivo, inteiro ou de um dia. Também depende do `apiUrl`.
 
 ## Testar no Mac
 
