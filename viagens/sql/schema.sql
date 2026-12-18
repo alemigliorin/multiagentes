@@ -7,7 +7,7 @@
 --   set raw_app_meta_data = raw_app_meta_data || '{"apps": ["viagens"]}'::jsonb
 --   where email = 'pessoa@exemplo.com';
 -- Isso substitui a lista: para manter outros apps, liste todos (por exemplo ["multiagentes", "viagens"]).
--- Administrador do portal (mostra Exportar e Importar e é o único que vê o perfil da família, viagens.viajantes):
+-- Administrador do portal (mostra Exportar e Importar e é o único que edita o perfil da família, viagens.viajantes):
 --   update auth.users set raw_app_meta_data = raw_app_meta_data || '{"viagens_admin": true}'::jsonb
 --   where email = 'pessoa@exemplo.com';
 -- Depois: Project Settings > Data API > Exposed schemas: incluir "viagens" (uma vez).
@@ -138,8 +138,9 @@ create index if not exists propostas_viagem on viagens.propostas (viagem_id, sit
 
 -- Perfil da família (3c): quem costuma viajar. Serve à montagem guiada para gerar as tarefas de
 -- documento certas (validade do RG por idade, autorização de viagem de menor) sem perguntar tudo de novo.
--- Só data de nascimento e observações: nada de número de documento. Só o administrador vê e edita
--- (regra so_admin, abaixo); fica fora da conta de leitura (Hermes) e das demais contas do portal.
+-- Só data de nascimento e observações: nada de número de documento. Quem tem acesso ao portal lê
+-- (o agente da 3c usa o perfil na conversa de qualquer membro); só o administrador cadastra e edita,
+-- e só para ele o portal mostra a tela. Fica fora da conta de leitura (Hermes).
 create table if not exists viagens.viajantes (
   id          uuid primary key default gen_random_uuid(),
   nome        text not null,
@@ -176,12 +177,15 @@ begin
   end loop;
 end $$;
 
--- Perfil da família: só o administrador.
+-- Perfil da família: quem tem acesso lê; só o administrador grava.
 grant select, insert, update, delete on viagens.viajantes to authenticated;
 alter table viagens.viajantes enable row level security;
 drop policy if exists quem_tem_acesso on viagens.viajantes;
 drop policy if exists so_admin on viagens.viajantes;
-create policy so_admin on viagens.viajantes for all to authenticated using (viagens.e_admin()) with check (viagens.e_admin());
+drop policy if exists quem_tem_acesso_le on viagens.viajantes;
+drop policy if exists so_admin_grava on viagens.viajantes;
+create policy quem_tem_acesso_le on viagens.viajantes for select to authenticated using (viagens.tem_acesso());
+create policy so_admin_grava on viagens.viajantes for all to authenticated using (viagens.e_admin()) with check (viagens.e_admin());
 do $$ begin
   alter publication supabase_realtime add table viagens.viajantes;
 exception when duplicate_object then null;
