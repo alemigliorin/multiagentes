@@ -151,6 +151,32 @@ create table if not exists viagens.viajantes (
   criado_em   timestamptz not null default now()
 );
 
+-- Montagem de viagem com IA (3c): o rascunho é compartilhado pela família; o esboço (jsonb) é o que o agente
+-- condutor vai consolidando a cada mensagem. As mensagens guardam a conversa (quem escreveu e o que o agente
+-- respondeu). Fora da conta de leitura (Hermes).
+create table if not exists viagens.rascunhos (
+  id            uuid primary key default gen_random_uuid(),
+  titulo        text not null default 'Viagem nova',
+  etapa         text not null default 'entender' check (etapa in ('entender', 'destino', 'esqueleto', 'detalhes')),
+  esboco        jsonb not null default '{}'::jsonb,
+  situacao      text not null default 'aberto' check (situacao in ('aberto', 'criado', 'arquivado')),
+  viagem_id     uuid references viagens.viagens(id) on delete set null,
+  criado_por    text,
+  criado_em     timestamptz not null default now(),
+  atualizado_em timestamptz not null default now()
+);
+
+create table if not exists viagens.mensagens (
+  id          uuid primary key default gen_random_uuid(),
+  rascunho_id uuid not null references viagens.rascunhos(id) on delete cascade,
+  papel       text not null check (papel in ('familia', 'agente')),
+  autor       text,
+  texto       text not null,
+  buscas      jsonb not null default '[]'::jsonb,
+  criado_em   timestamptz not null default now()
+);
+create index if not exists mensagens_rascunho on viagens.mensagens (rascunho_id, criado_em);
+
 -- Só a API autenticada enxerga o schema; as regras abaixo decidem o resto.
 revoke all on schema viagens from anon;
 grant usage on schema viagens to authenticated;
@@ -165,7 +191,7 @@ create policy quem_tem_acesso_le on viagens.membros for select to authenticated 
 do $$
 declare t text;
 begin
-  foreach t in array array['viagens','tarefas','custos','reservas','dias','atividades','fotos','propostas'] loop
+  foreach t in array array['viagens','tarefas','custos','reservas','dias','atividades','fotos','propostas','rascunhos','mensagens'] loop
     execute format('grant select, insert, update, delete on viagens.%I to authenticated', t);
     execute format('alter table viagens.%I enable row level security', t);
     execute format('drop policy if exists quem_tem_acesso on viagens.%I', t);

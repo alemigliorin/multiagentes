@@ -81,6 +81,43 @@ async function criarApi() {
           }
         }
       },
+      // Montagem guiada (3c): abre um rascunho e conversa com o Condutor (resposta em streaming, como a análise)
+      async criarRascunho() {
+        const chamar = async () => fetch(`${CONFIG.apiUrl.replace(/\/$/, '')}/v2/viagens/rascunhos`, {
+          method: 'POST', headers: { Authorization: 'Bearer ' + (await this.sessao())?.access_token },
+        });
+        let r = await chamar();
+        if (r.status === 403) { await sb.auth.refreshSession(); r = await chamar(); }
+        if (!r.ok) {
+          const detalhe = await r.json().then((j) => (typeof j.detail === 'string' ? j.detail : ''), () => '');
+          throw new Error(detalhe || `erro ${r.status}`);
+        }
+        return r.json();
+      },
+      async conversar(rascunhoId, texto, aoEvento, sinal) {
+        const chamar = async () => fetch(`${CONFIG.apiUrl.replace(/\/$/, '')}/v2/viagens/rascunhos/${encodeURIComponent(rascunhoId)}/mensagens`, {
+          method: 'POST', signal: sinal, body: JSON.stringify({ texto }),
+          headers: { Authorization: 'Bearer ' + (await this.sessao())?.access_token, 'Content-Type': 'application/json' },
+        });
+        let r = await chamar();
+        if (r.status === 403) { await sb.auth.refreshSession(); r = await chamar(); }
+        if (!r.ok) {
+          const detalhe = await r.json().then((j) => (typeof j.detail === 'string' ? j.detail : ''), () => '');
+          throw new Error(detalhe || `erro ${r.status}`);
+        }
+        const leitor = r.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await leitor.read(); if (done) break;
+          buf += value.replace(/\r\n/g, '\n');
+          for (let i; (i = buf.indexOf('\n\n')) >= 0;) {
+            const bloco = buf.slice(0, i); buf = buf.slice(i + 2);
+            let ev = 'message', dado = '';
+            for (const l of bloco.split('\n')) { if (l.startsWith('event:')) ev = l.slice(6).trim(); else if (l.startsWith('data:')) dado += l.slice(5).trim(); }
+            if (dado) aoEvento(ev, JSON.parse(dado));
+          }
+        }
+      },
       // Colar confirmação: o backend lê o e-mail colado e devolve os dados para revisar (não grava nada)
       async lerConfirmacao(viagemId, texto) {
         const chamar = async () => fetch(`${CONFIG.apiUrl.replace(/\/$/, '')}/v2/viagens/${encodeURIComponent(viagemId)}/confirmacao`, {
@@ -115,7 +152,7 @@ async function criarApi() {
       },
       ouvir(cb) {
         const ch = sb.channel('familia');
-        for (const t of ['viagens', ...TABELAS, 'propostas']) ch.on('postgres_changes', { event: '*', schema: 'viagens', table: t }, cb);
+        for (const t of ['viagens', ...TABELAS, 'propostas', 'rascunhos', 'mensagens']) ch.on('postgres_changes', { event: '*', schema: 'viagens', table: t }, cb);
         ch.subscribe();
         return () => sb.removeChannel(ch);
       },
@@ -231,6 +268,8 @@ function rota() {
   const h = location.hash;
   const m = h.match(/^#\/v\/([\w-]+)(?:\/(\w+))?/);
   if (h === '#/familia') return { viagem: null, familia: true };
+  const mr = h.match(/^#\/r\/([\w-]+)/);
+  if (mr) return { viagem: null, rascunho: mr[1] };
   return m ? { viagem: m[1], aba: m[2] || 'preparativos' } : { viagem: null };
 }
 
@@ -240,7 +279,8 @@ async function render() {
   if (!eu.acesso) return telaSemAcesso();
   const r = rota();
   if (r.viagem) return telaViagem(r.viagem, r.aba);
-  if (r.familia && eu.admin) return telaFamilia(); // só o administrador; o banco também barra os demais
+  if (r.familia && eu.admin) return telaFamilia();
+  if (r.rascunho) return telaRascunho(r.rascunho); // só o administrador; o banco também barra os demais
   return telaInicio();
 }
 
@@ -300,6 +340,7 @@ function situacaoViagem(v) {
 async function telaInicio() {
   cabecalho();
   [S.viagens, S.tarefasTodas] = await Promise.all([api.listar('viagens'), api.listar('tarefas')]);
+  const rascunhos = temPlanejador() ? (await api.listar('rascunhos', { situacao: 'aberto' })).sort((a, b) => (b.atualizado_em || '').localeCompare(a.atualizado_em || '')) : [];
   const h = iso(hoje());
   const futuras = S.viagens.filter((v) => !v.fim || v.fim >= h).sort((a, b) => (a.inicio || '').localeCompare(b.inicio || ''));
   const passadas = S.viagens.filter((v) => v.fim && v.fim < h).sort((a, b) => b.inicio.localeCompare(a.inicio));
@@ -310,9 +351,15 @@ async function telaInicio() {
       <p>${esc(v.destino || '')}${v.destino ? ' · ' : ''}${esc(dataLonga(v.inicio))}${v.fim ? ' a ' + esc(dataLonga(v.fim)) : ''}</p><p><b>${esc(situacaoViagem(v))}</b>${ts.length ? ` · ${f} de ${ts.length} tarefas` : ''}</p>
       ${ts.length ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ''}</div></a>`;
   };
-  app.innerHTML = `<div class="wrap"><div class="cab"><h1>Nossas viagens</h1><div class="acoes"><button class="pri" id="nova">Nova viagem</button>${eu?.admin ? '<a class="btn" href="#/familia">Família</a>' : ''}${eu?.admin ? '<label class="btn">Importar<input type="file" id="imp" accept="application/json,.json" hidden></label>' : ''}</div></div>
+  app.innerHTML = `<div class="wrap"><div class="cab"><h1>Nossas viagens</h1><div class="acoes">${temPlanejador() ? '<button class="pri" id="montar">Montar viagem com IA</button>' : ''}<button class="${temPlanejador() ? '' : 'pri'}" id="nova">Nova viagem</button>${eu?.admin ? '<a class="btn" href="#/familia">Família</a>' : ''}${eu?.admin ? '<label class="btn">Importar<input type="file" id="imp" accept="application/json,.json" hidden></label>' : ''}</div></div>
+    ${rascunhos.length ? `<p class="secao">Em montagem</p><div class="cards">${rascunhos.map((r) => `<a class="card rasc" href="#/r/${r.id}"><div class="tx"><h3>${esc(r.titulo)}</h3><p>${esc(ETAPAS[r.etapa] || '')}${r.criado_por ? ' · começado por ' + esc(r.criado_por) : ''}</p></div></a>`).join('')}</div>` : ''}
     ${futuras.length ? `<p class="secao">Próximas</p><div class="cards">${futuras.map(card).join('')}</div>` : '<div class="vazio">Nenhuma viagem planejada ainda. Comece em "Nova viagem".</div>'}
     ${passadas.length ? `<p class="secao">Já fizemos</p><div class="cards">${passadas.map(card).join('')}</div>` : ''}<p style="height:40px"></p></div>`;
+  if ($('#montar')) $('#montar').onclick = async (e) => {
+    e.target.disabled = true;
+    try { const r = await api.criarRascunho(); location.hash = `#/r/${r.id}`; }
+    catch (err) { aviso('Não foi possível começar: ' + err.message); e.target.disabled = false; }
+  };
   $('#nova').onclick = async () => {
     const r = await editar('viagens', {}, { titulo: 'Nova viagem', novo: true });
     if (r.acao !== 'salvar') return;
@@ -353,6 +400,95 @@ async function telaFamilia() {
     const r = await editar('viajantes', v, { titulo: 'Editar ' + v.nome });
     if (r.acao === 'salvar' && (await salvar('viajantes', { ...v, ...r.dados }))) telaFamilia();
     if (r.acao === 'apagar' && (await apagar('viajantes', v.id))) telaFamilia();
+  };
+}
+
+// ---------- montagem guiada (3c) ----------
+const ETAPAS = { entender: 'Entender a viagem', destino: 'Escolher o destino', esqueleto: 'Montar o esqueleto', detalhes: 'Pronto para detalhar' };
+const SAUDACAO = 'Vamos montar a viagem. Me conte o que tiverem: quando pensam em viajar e por quantos dias, quanto querem gastar, o que gostariam de fazer (praia, cidade, natureza, descanso) e se já têm um destino em mente. Eu já conheço o perfil da família e as viagens que vocês fizeram.';
+
+// Texto do agente: escapa tudo e só depois aplica negrito, listas e quebras de linha
+function textoRico(t) {
+  const linhas = esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').split('\n');
+  let html = '', lista = false;
+  for (const l of linhas) {
+    const item = l.match(/^\s*(?:[-•*]|\d+[.)])\s+(.*)/);
+    if (item) { if (!lista) { html += '<ul>'; lista = true; } html += `<li>${item[1]}</li>`; continue; }
+    if (lista) { html += '</ul>'; lista = false; }
+    html += l.trim() ? `<p>${l}</p>` : '';
+  }
+  return html + (lista ? '</ul>' : '');
+}
+
+const reais = (n) => (n == null ? '' : 'R$ ' + Math.round(n).toLocaleString('pt-BR'));
+const faixa = (a, b) => (a != null && b != null && a !== b ? `${reais(a)} a ${reais(b)}` : reais(a ?? b));
+
+function painelEsboco(r) {
+  const e = r.esboco || {};
+  const ordem = Object.keys(ETAPAS); const atual = ordem.indexOf(r.etapa);
+  const sec = (titulo, corpo) => (corpo ? `<section><h4>${titulo}</h4>${corpo}</section>` : '');
+  const lista = (xs) => (xs?.length ? `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+  const quando = [e.inicio && e.fim ? `${dataLonga(e.inicio)} a ${dataLonga(e.fim)}` : '', e.periodo].filter(Boolean).map(esc).join('<br>');
+  const custos = e.custos || [];
+  const tot = (k) => custos.reduce((s, c) => s + (c[k] ?? c.maximo ?? c.minimo ?? 0), 0);
+  return `<div class="etapas">${ordem.map((k, i) => `<span class="${i < atual ? 'feita' : i === atual ? 'atual' : ''}">${ETAPAS[k]}</span>`).join('')}</div>
+    <h3>${esc(e.titulo || r.titulo)}</h3>${e.destino ? `<p class="dest">${esc(e.destino)}</p>` : ''}
+    ${sec('Quem vai', e.quem_vai?.length ? `<ul>${e.quem_vai.map((p) => `<li>${esc(p.nome)}${p.idade != null ? ` · ${p.idade < 1 ? 'menos de 1 ano' : p.idade + (p.idade === 1 ? ' ano' : ' anos')}` : ''}${p.observacao ? `<br><small>${esc(p.observacao)}</small>` : ''}</li>`).join('')}</ul>` : '')}
+    ${sec('Quando', quando)}${sec('Saindo de', esc(e.saida_de || ''))}${sec('Orçamento', esc(e.orcamento || ''))}
+    ${sec('O que querem', lista(e.preferencias))}${sec('Evitar', lista(e.evitar))}
+    ${sec('Opções de destino', e.opcoes?.length ? e.opcoes.map((o) => `<div class="opcao${e.destino && o.destino === e.destino ? ' escolhida' : ''}"><b>${esc(o.destino)}</b><p>${esc(o.porque)}</p>${o.pros?.length ? `<p class="pros">+ ${o.pros.map(esc).join('; ')}</p>` : ''}${o.contras?.length ? `<p class="contras">− ${o.contras.map(esc).join('; ')}</p>` : ''}${o.fonte ? `<a href="${esc(o.fonte)}" target="_blank" rel="noopener">fonte</a>` : ''}</div>`).join('') : '')}
+    ${sec('Bases', e.bases?.length ? `<ul>${e.bases.map((b) => `<li><b>${esc(b.local)}</b>${b.noites ? ` · ${b.noites} noite${b.noites > 1 ? 's' : ''}` : ''}${b.porque ? `<br><small>${esc(b.porque)}</small>` : ''}</li>`).join('')}</ul>` : '')}
+    ${sec('Transporte', esc(e.transporte || ''))}
+    ${sec('Custos estimados', custos.length ? `<table>${custos.map((c) => `<tr><td>${esc(c.bloco)}${c.nota ? `<br><small>${esc(c.nota)}</small>` : ''}</td><td>${faixa(c.minimo, c.maximo)}</td></tr>`).join('')}<tr class="tot"><td>Total</td><td>${faixa(tot('minimo'), tot('maximo'))}</td></tr></table>` : '')}
+    ${sec('Atenção', e.atencao?.length ? `<ul class="atencao">${e.atencao.map((a) => `<li><b>${esc(a.titulo)}</b>${a.detalhe ? `<br>${esc(a.detalhe)}` : ''}${[a.confirmado ? 'confirmado na fonte oficial' : a.tipo === 'documento' ? 'confirmar no órgão emissor' : '', a.fonte ? `<a href="${esc(a.fonte)}" target="_blank" rel="noopener">fonte</a>` : ''].filter(Boolean).map((x) => `<br><small>${x}</small>`).join('').replace('</small><br><small>', ' · ')}</li>`).join('')}</ul>` : '')}
+    ${sec('Em aberto', lista(e.em_aberto))}
+    ${Object.keys(e).length ? '' : '<p class="mut">O esboço vai aparecendo aqui conforme a conversa anda.</p>'}`;
+}
+
+async function telaRascunho(id) {
+  cabecalho();
+  let enviando = false;
+  const desenhar = async () => {
+    const [[r], msgs] = await Promise.all([api.listar('rascunhos', { id }), api.listar('mensagens', { rascunho_id: id })]);
+    if (!r) { app.innerHTML = '<div class="wrap"><div class="vazio">Rascunho não encontrado. <a href="#/">Voltar</a></div></div>'; return null; }
+    msgs.sort((a, b) => a.criado_em.localeCompare(b.criado_em));
+    $('#conv').innerHTML = `<div class="msg agente"><div class="quem">Condutor</div>${textoRico(SAUDACAO)}</div>` + msgs.map((m) => `<div class="msg ${m.papel}"><div class="quem">${esc(m.papel === 'agente' ? 'Condutor' : m.autor || 'Família')}</div>${m.papel === 'agente' ? textoRico(m.texto) : `<p>${esc(m.texto).replace(/\n/g, '<br>')}</p>`}${m.buscas?.length ? `<small class="buscas">pesquisou: ${m.buscas.map(esc).join(' · ')}</small>` : ''}</div>`).join('');
+    $('#esb').innerHTML = painelEsboco(r);
+    $('#tit').textContent = r.titulo;
+    const fechado = r.situacao !== 'aberto';
+    $('#fm').hidden = fechado; $('#arq').hidden = fechado;
+    $('#conv').scrollTop = $('#conv').scrollHeight;
+    return r;
+  };
+  app.innerHTML = `<div class="wrap"><div class="cab"><h1 id="tit">Viagem nova</h1><div class="acoes"><a class="btn" href="#/">Voltar</a><button id="arq">Arquivar rascunho</button></div></div>
+    <div class="montagem"><div class="chat"><div id="conv" class="conv" aria-live="polite"></div>
+      <p id="st" class="st" hidden></p>
+      <form id="fm" class="enviar"><label class="sr" for="tx">Mensagem</label><textarea id="tx" rows="3" maxlength="4000" placeholder="Escreva para o Condutor"></textarea><button class="pri" id="ok">Enviar</button></form></div>
+    <aside id="esb" class="esboco"></aside></div><p style="height:40px"></p></div>`;
+  let r = await desenhar(); if (!r) return;
+  S.redesenharRascunho = () => { if (!enviando && rota().rascunho === id) desenhar(); };
+  $('#arq').onclick = async () => {
+    if (!confirm('Arquivar este rascunho? Ele some da tela inicial.')) return;
+    if (await salvar('rascunhos', { id, situacao: 'arquivado' })) location.hash = '#/';
+  };
+  $('#tx').onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('#fm').requestSubmit(); };
+  $('#fm').onsubmit = async (e) => {
+    e.preventDefault();
+    const texto = $('#tx').value.trim(); if (!texto || enviando) return;
+    enviando = true; $('#ok').disabled = true; $('#tx').disabled = true;
+    const st = $('#st'); st.hidden = false; st.textContent = 'Pensando…';
+    $('#conv').insertAdjacentHTML('beforeend', `<div class="msg familia"><div class="quem">${esc(eu.nome || 'Você')}</div><p>${esc(texto).replace(/\n/g, '<br>')}</p></div>`);
+    $('#conv').scrollTop = $('#conv').scrollHeight;
+    let erro = null;
+    try {
+      await api.conversar(id, texto, (ev, d) => {
+        if (ev === 'busca') st.textContent = 'Pesquisando: ' + d.consulta;
+        if (ev === 'erro') erro = d.mensagem;
+      });
+    } catch (err) { erro = err.message; }
+    enviando = false; $('#ok').disabled = false; $('#tx').disabled = false; st.hidden = true;
+    if (erro) { aviso(erro); } else { $('#tx').value = ''; }
+    r = await desenhar(); $('#tx').focus();
   };
 }
 
@@ -801,7 +937,7 @@ function abaRoteiro(D) {
     }
   });
   let t = null;
-  pararOuvir = api.ouvir(() => { clearTimeout(t); t = setTimeout(() => { if ($('#dlg').open) return; rota().viagem ? recarregar() : render(); }, 400); });
+  pararOuvir = api.ouvir(() => { clearTimeout(t); t = setTimeout(() => { if ($('#dlg').open) return; const r = rota(); if (r.rascunho) return S.redesenharRascunho?.(); r.viagem ? recarregar() : render(); }, 400); });
   addEventListener('hashchange', render);
   render();
 })();
