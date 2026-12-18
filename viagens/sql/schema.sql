@@ -7,7 +7,7 @@
 --   set raw_app_meta_data = raw_app_meta_data || '{"apps": ["viagens"]}'::jsonb
 --   where email = 'pessoa@exemplo.com';
 -- Isso substitui a lista: para manter outros apps, liste todos (por exemplo ["multiagentes", "viagens"]).
--- Administrador do portal (só mostra Exportar e Importar; não muda o acesso aos dados):
+-- Administrador do portal (mostra Exportar e Importar e é o único que vê o perfil da família, viagens.viajantes):
 --   update auth.users set raw_app_meta_data = raw_app_meta_data || '{"viagens_admin": true}'::jsonb
 --   where email = 'pessoa@exemplo.com';
 -- Depois: Project Settings > Data API > Exposed schemas: incluir "viagens" (uma vez).
@@ -19,6 +19,11 @@ create schema if not exists viagens;
 create or replace function viagens.tem_acesso() returns boolean
 language sql stable set search_path = '' as $$
   select coalesce((auth.jwt() -> 'app_metadata' -> 'apps') ? 'viagens', false);
+$$;
+
+create or replace function viagens.e_admin() returns boolean
+language sql stable set search_path = '' as $$
+  select viagens.tem_acesso() and coalesce((auth.jwt() -> 'app_metadata' ->> 'viagens_admin')::boolean, false);
 $$;
 
 -- Nome curto de cada pessoa, só para mostrar ("feito por ..."). Não dá acesso a nada.
@@ -133,7 +138,8 @@ create index if not exists propostas_viagem on viagens.propostas (viagem_id, sit
 
 -- Perfil da família (3c): quem costuma viajar. Serve à montagem guiada para gerar as tarefas de
 -- documento certas (validade do RG por idade, autorização de viagem de menor) sem perguntar tudo de novo.
--- Só data de nascimento e observações: nada de número de documento. Fora da conta de leitura (Hermes).
+-- Só data de nascimento e observações: nada de número de documento. Só o administrador vê e edita
+-- (regra so_admin, abaixo); fica fora da conta de leitura (Hermes) e das demais contas do portal.
 create table if not exists viagens.viajantes (
   id          uuid primary key default gen_random_uuid(),
   nome        text not null,
@@ -149,6 +155,7 @@ revoke all on schema viagens from anon;
 grant usage on schema viagens to authenticated;
 grant select on viagens.membros to authenticated;
 grant execute on function viagens.tem_acesso() to authenticated;
+grant execute on function viagens.e_admin() to authenticated;
 
 alter table viagens.membros enable row level security;
 drop policy if exists quem_tem_acesso_le on viagens.membros;
@@ -157,7 +164,7 @@ create policy quem_tem_acesso_le on viagens.membros for select to authenticated 
 do $$
 declare t text;
 begin
-  foreach t in array array['viagens','tarefas','custos','reservas','dias','atividades','fotos','propostas','viajantes'] loop
+  foreach t in array array['viagens','tarefas','custos','reservas','dias','atividades','fotos','propostas'] loop
     execute format('grant select, insert, update, delete on viagens.%I to authenticated', t);
     execute format('alter table viagens.%I enable row level security', t);
     execute format('drop policy if exists quem_tem_acesso on viagens.%I', t);
@@ -167,6 +174,17 @@ begin
     exception when duplicate_object then null;
     end;
   end loop;
+end $$;
+
+-- Perfil da família: só o administrador.
+grant select, insert, update, delete on viagens.viajantes to authenticated;
+alter table viagens.viajantes enable row level security;
+drop policy if exists quem_tem_acesso on viagens.viajantes;
+drop policy if exists so_admin on viagens.viajantes;
+create policy so_admin on viagens.viajantes for all to authenticated using (viagens.e_admin()) with check (viagens.e_admin());
+do $$ begin
+  alter publication supabase_realtime add table viagens.viajantes;
+exception when duplicate_object then null;
 end $$;
 
 -- Fotos enviadas pelo celular: bucket público com nomes aleatórios (quem tem o endereço vê a foto);

@@ -44,7 +44,7 @@ async function criarApi() {
         if (!temAcesso(s)) s = (await sb.auth.refreshSession()).data.session || s;
         if (!temAcesso(s)) return { email: s.user.email, nome: null, acesso: false };
         const m = ok(await sb.from('membros').select('nome').eq('email', s.user.email.toLowerCase()).maybeSingle());
-        // Exportar e Importar ficam só para o administrador: marca viagens_admin no app_metadata, que só o servidor altera.
+        // Exportar, Importar e Família ficam só para o administrador: marca viagens_admin no app_metadata, que só o servidor altera.
         // É só interface: quem tem acesso já vê e edita tudo pelas telas.
         return { email: s.user.email, nome: m?.nome || null, acesso: true, admin: s.user.app_metadata?.viagens_admin === true };
       },
@@ -240,7 +240,7 @@ async function render() {
   if (!eu.acesso) return telaSemAcesso();
   const r = rota();
   if (r.viagem) return telaViagem(r.viagem, r.aba);
-  if (r.familia) return telaFamilia();
+  if (r.familia && eu.admin) return telaFamilia(); // só o administrador; o banco também barra os demais
   return telaInicio();
 }
 
@@ -310,7 +310,7 @@ async function telaInicio() {
       <p>${esc(v.destino || '')}${v.destino ? ' · ' : ''}${esc(dataLonga(v.inicio))}${v.fim ? ' a ' + esc(dataLonga(v.fim)) : ''}</p><p><b>${esc(situacaoViagem(v))}</b>${ts.length ? ` · ${f} de ${ts.length} tarefas` : ''}</p>
       ${ts.length ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ''}</div></a>`;
   };
-  app.innerHTML = `<div class="wrap"><div class="cab"><h1>Nossas viagens</h1><div class="acoes"><button class="pri" id="nova">Nova viagem</button><a class="btn" href="#/familia">Família</a>${eu?.admin ? '<label class="btn">Importar<input type="file" id="imp" accept="application/json,.json" hidden></label>' : ''}</div></div>
+  app.innerHTML = `<div class="wrap"><div class="cab"><h1>Nossas viagens</h1><div class="acoes"><button class="pri" id="nova">Nova viagem</button>${eu?.admin ? '<a class="btn" href="#/familia">Família</a>' : ''}${eu?.admin ? '<label class="btn">Importar<input type="file" id="imp" accept="application/json,.json" hidden></label>' : ''}</div></div>
     ${futuras.length ? `<p class="secao">Próximas</p><div class="cards">${futuras.map(card).join('')}</div>` : '<div class="vazio">Nenhuma viagem planejada ainda. Comece em "Nova viagem".</div>'}
     ${passadas.length ? `<p class="secao">Já fizemos</p><div class="cards">${passadas.map(card).join('')}</div>` : ''}<p style="height:40px"></p></div>`;
   $('#nova').onclick = async () => {
