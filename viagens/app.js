@@ -165,6 +165,7 @@ const CAMPOS = {
   tarefas: [['titulo', 'Tarefa', 'text', 1], ['grupo', 'Grupo', 'text', 0, 'grupos'], ['prazo', 'Prazo', 'date'], ['nota', 'Observação', 'textarea']],
   custos: [['item', 'Item', 'text', 1], ['minimo', 'Previsto, mínimo (R$)', 'number'], ['maximo', 'Previsto, máximo (R$)', 'number'], ['pago', 'Já pago (R$)', 'number'], ['estimado', 'O valor ainda é estimativa', 'checkbox']],
   reservas: [['titulo', 'O quê', 'text', 1], ['tipo', 'Tipo', 'select', 0, ['Voo', 'Hospedagem', 'Transporte', 'Passeio', 'Seguro', 'Outro']], ['situacao', 'Situação', 'select', 0, SITUACOES], ['data', 'Data', 'date'], ['hora', 'Horário', 'text'], ['codigo', 'Código ou localizador', 'text'], ['contato', 'Contato', 'text'], ['link', 'Link (voucher, anúncio, site)', 'url'], ['nota', 'Observação', 'textarea']],
+  viajantes: [['nome', 'Nome', 'text', 1], ['papel', 'Papel na família (ex.: esposa, filha, enteada)', 'text'], ['nascimento', 'Data de nascimento', 'date'], ['observacoes', 'Observações para viagens (ex.: precisa de autorização do pai biológico, bebê de colo, restrição alimentar). Sem número de documento.', 'textarea']],
   dias: [['data', 'Data', 'date', 1], ['titulo', 'Título do dia', 'text', 1], ['local', 'Cidade', 'text'], ['dica', 'Dica do dia', 'textarea']],
   atividades: [['hora', 'Horário', 'text'], ['texto', 'Atividade', 'textarea', 1], ['destaque', 'Destacar no roteiro', 'checkbox']],
   fotos: [['arquivo', 'Foto do celular ou do computador', 'file'], ['url', 'ou endereço da imagem', 'text'], ['legenda', 'Legenda', 'text'], ['credito', 'Crédito', 'text'], ['credito_url', 'Link do crédito', 'url']],
@@ -229,14 +230,17 @@ async function apagar(t, id) {
 function rota() {
   const h = location.hash;
   const m = h.match(/^#\/v\/([\w-]+)(?:\/(\w+))?/);
+  if (h === '#/familia') return { viagem: null, familia: true };
   return m ? { viagem: m[1], aba: m[2] || 'preparativos' } : { viagem: null };
 }
 
 async function render() {
+  app.onclick = null; // só a tela Família usa; as outras telas ligam os cliques em #corpo
   if (!eu) return telaLogin();
   if (!eu.acesso) return telaSemAcesso();
   const r = rota();
   if (r.viagem) return telaViagem(r.viagem, r.aba);
+  if (r.familia) return telaFamilia();
   return telaInicio();
 }
 
@@ -306,7 +310,7 @@ async function telaInicio() {
       <p>${esc(v.destino || '')}${v.destino ? ' · ' : ''}${esc(dataLonga(v.inicio))}${v.fim ? ' a ' + esc(dataLonga(v.fim)) : ''}</p><p><b>${esc(situacaoViagem(v))}</b>${ts.length ? ` · ${f} de ${ts.length} tarefas` : ''}</p>
       ${ts.length ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ''}</div></a>`;
   };
-  app.innerHTML = `<div class="wrap"><div class="cab"><h1>Nossas viagens</h1><div class="acoes"><button class="pri" id="nova">Nova viagem</button>${eu?.admin ? '<label class="btn">Importar<input type="file" id="imp" accept="application/json,.json" hidden></label>' : ''}</div></div>
+  app.innerHTML = `<div class="wrap"><div class="cab"><h1>Nossas viagens</h1><div class="acoes"><button class="pri" id="nova">Nova viagem</button><a class="btn" href="#/familia">Família</a>${eu?.admin ? '<label class="btn">Importar<input type="file" id="imp" accept="application/json,.json" hidden></label>' : ''}</div></div>
     ${futuras.length ? `<p class="secao">Próximas</p><div class="cards">${futuras.map(card).join('')}</div>` : '<div class="vazio">Nenhuma viagem planejada ainda. Comece em "Nova viagem".</div>'}
     ${passadas.length ? `<p class="secao">Já fizemos</p><div class="cards">${passadas.map(card).join('')}</div>` : ''}<p style="height:40px"></p></div>`;
   $('#nova').onclick = async () => {
@@ -319,6 +323,36 @@ async function telaInicio() {
     const arq = e.target.files[0]; if (!arq) return;
     try { const id = await importar(JSON.parse(await arq.text())); aviso('Viagem importada.'); location.hash = `#/v/${id}`; }
     catch (err) { aviso('Não foi possível importar: ' + err.message); }
+  };
+}
+
+// ---------- família (3c) ----------
+// Idade completa numa data (hoje, ou o início de uma viagem).
+function idade(nasc, em = iso(hoje())) {
+  if (!nasc) return null;
+  const [a, m, d] = nasc.split('-').map(Number), [ra, rm, rd] = em.split('-').map(Number);
+  return ra - a - (rm < m || (rm === m && rd < d) ? 1 : 0);
+}
+const textoIdade = (n) => (n == null ? '' : n < 1 ? 'menos de 1 ano' : n === 1 ? '1 ano' : n + ' anos');
+
+async function telaFamilia() {
+  cabecalho();
+  const vs = (await api.listar('viajantes')).sort(porOrdem);
+  app.innerHTML = `<div class="wrap"><div class="cab"><h1>Família</h1><div class="acoes"><a class="btn" href="#/">Voltar</a></div></div>
+    <p class="mut">Quem costuma viajar. A montagem de viagem com IA usa a idade na data da viagem e as observações para gerar as tarefas de documento certas (validade do RG, autorização de menor, bebê de colo). Não guarde número de documento aqui.</p>
+    ${vs.length ? `<div class="familia">${vs.map((v) => `<article class="pessoa" data-id="${v.id}"><div><h3>${esc(v.nome)}</h3><p>${esc([v.papel, textoIdade(idade(v.nascimento))].filter(Boolean).join(' · '))}</p>${v.observacoes ? `<p class="obs">${esc(v.observacoes)}</p>` : ''}</div><button class="ic" data-ed aria-label="Editar ${esc(v.nome)}">✎</button></article>`).join('')}</div>` : '<div class="vazio">Ninguém cadastrado ainda.</div>'}
+    <button class="pri add" id="np">Adicionar pessoa</button><p style="height:40px"></p></div>`;
+  app.onclick = async (e) => {
+    if (e.target.closest('#np')) {
+      const r = await editar('viajantes', {}, { titulo: 'Nova pessoa', novo: true });
+      if (r.acao === 'salvar' && (await salvar('viajantes', { id: uid(), ordem: proxOrdem(vs), ...r.dados }))) telaFamilia();
+      return;
+    }
+    const b = e.target.closest('[data-ed]'); if (!b) return;
+    const v = vs.find((x) => x.id === b.closest('.pessoa').dataset.id);
+    const r = await editar('viajantes', v, { titulo: 'Editar ' + v.nome });
+    if (r.acao === 'salvar' && (await salvar('viajantes', { ...v, ...r.dados }))) telaFamilia();
+    if (r.acao === 'apagar' && (await apagar('viajantes', v.id))) telaFamilia();
   };
 }
 

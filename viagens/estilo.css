@@ -153,3 +153,9 @@ dialog .andamento{color:var(--mut);font-size:14px}
 .propostas .tl.mini li{grid-template-columns:4em minmax(0,1fr);padding:2px 0;font-size:14px}
 .propostas .tl.mini time,.propostas .tl.mini span{padding-top:0;font-size:14px}
 .propostas .dica{font-size:14px;color:var(--mut)}
+/* Família (3c) */
+.familia{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px;margin:18px 0}
+.pessoa{background:var(--card);border-radius:14px;padding:14px 16px;display:grid;grid-template-columns:minmax(0,1fr) 40px;gap:8px;align-items:start}
+.pessoa h3{margin:0 0 2px;font-size:18px}
+.pessoa p{margin:0;color:var(--mut);font-size:15px}
+.pessoa .obs{margin-top:6px;color:var(--ink);font-size:14px}

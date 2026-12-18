@@ -131,6 +131,19 @@ create table if not exists viagens.propostas (
 );
 create index if not exists propostas_viagem on viagens.propostas (viagem_id, situacao);
 
+-- Perfil da família (3c): quem costuma viajar. Serve à montagem guiada para gerar as tarefas de
+-- documento certas (validade do RG por idade, autorização de viagem de menor) sem perguntar tudo de novo.
+-- Só data de nascimento e observações: nada de número de documento. Fora da conta de leitura (Hermes).
+create table if not exists viagens.viajantes (
+  id          uuid primary key default gen_random_uuid(),
+  nome        text not null,
+  papel       text,
+  nascimento  date,
+  observacoes text,
+  ordem       int not null default 0,
+  criado_em   timestamptz not null default now()
+);
+
 -- Só a API autenticada enxerga o schema; as regras abaixo decidem o resto.
 revoke all on schema viagens from anon;
 grant usage on schema viagens to authenticated;
@@ -144,7 +157,7 @@ create policy quem_tem_acesso_le on viagens.membros for select to authenticated 
 do $$
 declare t text;
 begin
-  foreach t in array array['viagens','tarefas','custos','reservas','dias','atividades','fotos','propostas'] loop
+  foreach t in array array['viagens','tarefas','custos','reservas','dias','atividades','fotos','propostas','viajantes'] loop
     execute format('grant select, insert, update, delete on viagens.%I to authenticated', t);
     execute format('alter table viagens.%I enable row level security', t);
     execute format('drop policy if exists quem_tem_acesso on viagens.%I', t);
