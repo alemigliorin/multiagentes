@@ -8,6 +8,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import date, datetime
+from typing import Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -28,7 +29,8 @@ from dados.transcricoes import normalizar_criador
 from grafo.documentos import PdfInvalido, criar_embeddings, dividir_em_trechos, ler_pdf
 from grafo.equipe import Servicos
 from grafo.especialistas.leitor_confirmacao import LIMITE_TEXTO, criar_leitor, montar_resposta, pedido_de_leitura
-from grafo.especialistas.planejador_viagens import TipoAnalise, criar_planejador, pedido_de_analise
+from grafo.especialistas.planejador_viagens import criar_planejador, pedido_de_analise
+from grafo.especialistas.sugestor_roteiro import criar_sugestor_roteiro, dias_a_sugerir, pedido_de_roteiro, propostas_de_roteiro
 from grafo.memoria import abrir_banco
 from grafo.midia.armazem import ArmazemSupabase
 from grafo.midia.gerador import GeradorGoogle
@@ -53,7 +55,7 @@ class PedidoChat(BaseModel):
 
 
 class PedidoAnalise(BaseModel):
-    tipo: TipoAnalise
+    tipo: Literal["revisao", "checklist", "roteiro"]
 
 
 class PedidoConfirmacao(BaseModel):
@@ -93,13 +95,14 @@ async def _eventos_chat(grafo, limitador: LimitadorUso, usuario: Usuario, pedido
         limitador.finalizar(usuario.id)
 
 
-async def _eventos_analise(planejador, viagens, limitador: LimitadorDiario, usuario: Usuario, tipo: str, viagem_id: str, viagem: dict):
+async def _eventos_analise(agente, viagens, limitador: LimitadorDiario, usuario: Usuario, tipo: str, viagem_id: str, viagem: dict):
     """Avisa cada busca do Planejador (mantém a conexão viva pelo proxy), grava as propostas novas como pendentes e as entrega no fim."""
     try:
         yield _evento("inicio", tipo=tipo)
         hoje = datetime.now(FUSO_DA_FAMILIA).date()
         analise = None
-        async for passo in planejador.astream({"messages": [HumanMessage(pedido_de_analise(tipo, viagem, hoje))]}, {"recursion_limit": 40}, stream_mode="updates"):
+        pedido = pedido_de_roteiro(viagem, hoje) if tipo == "roteiro" else pedido_de_analise(tipo, viagem, hoje)
+        async for passo in agente.astream({"messages": [HumanMessage(pedido)]}, {"recursion_limit": 40}, stream_mode="updates"):
             for saida in passo.values():
                 if not isinstance(saida, dict):
                     continue
@@ -111,7 +114,10 @@ async def _eventos_analise(planejador, viagens, limitador: LimitadorDiario, usua
                     analise = saida["structured_response"]
         if analise is None:
             raise RuntimeError("O Planejador terminou sem devolver a análise")
-        itens = [{**item.model_dump(mode="json"), "tipo": "tarefa"} for item in analise.itens]
+        if tipo == "roteiro":
+            itens = propostas_de_roteiro(analise, viagem)
+        else:
+            itens = [{**item.model_dump(mode="json"), "tipo": "tarefa"} for item in analise.itens]
         gravadas = await viagens.gravar_propostas(usuario.claims, viagem_id, tipo, itens)
         yield _evento("resultado", resumo=analise.resumo, itens=gravadas, repetidas=len(itens) - len(gravadas))
         yield _evento("fim")
@@ -120,6 +126,12 @@ async def _eventos_analise(planejador, viagens, limitador: LimitadorDiario, usua
         yield _evento("erro", mensagem="Não foi possível concluir a análise.")
     finally:
         limitador.finalizar(usuario.id)
+
+
+async def _sem_dias_a_sugerir():
+    yield _evento("inicio", tipo="roteiro")
+    yield _evento("resultado", resumo="Todos os dias da viagem já têm roteiro montado; não há dia vazio para sugerir.", itens=[], repetidas=0)
+    yield _evento("fim")
 
 
 async def _ler_upload(arquivo: UploadFile, limite: int) -> bytes:
@@ -154,6 +166,7 @@ def criar_app(
     planejador=None,
     limitador_viagens: LimitadorDiario | None = None,
     leitor_confirmacao=None,
+    sugestor_roteiro=None,
 ) -> FastAPI:
     @asynccontextmanager
     async def ciclo_de_vida(app: FastAPI):
@@ -165,6 +178,7 @@ def criar_app(
             estado.grafo, estado.conversas, estado.documentos, estado.midias, estado.transcricoes = grafo, conversas, documentos, midias, transcricoes
             estado.embeddings, estado.transcritor, estado.armazem = embeddings, transcritor, armazem
             estado.viagens, estado.planejador, estado.leitor_confirmacao = viagens, planejador, leitor_confirmacao
+            estado.sugestor_roteiro = sugestor_roteiro
             yield
             return
         estado.embeddings = embeddings or criar_embeddings()
@@ -183,6 +197,7 @@ def criar_app(
             estado.conversas, estado.documentos, estado.midias, estado.transcricoes = banco.conversas, banco.documentos, banco.midias, banco.transcricoes
             estado.viagens, estado.planejador = banco.viagens, planejador or criar_planejador()
             estado.leitor_confirmacao = leitor_confirmacao or criar_leitor()
+            estado.sugestor_roteiro = sugestor_roteiro or criar_sugestor_roteiro()
             yield
 
     app = FastAPI(title="Multiagentes (LangGraph)", lifespan=ciclo_de_vida)
@@ -299,17 +314,20 @@ def criar_app(
 
     @app.post("/v2/viagens/{viagem_id}/analise")
     async def analisar_viagem(viagem_id: UUID, pedido: PedidoAnalise, request: Request, usuario: Usuario = Depends(usuario_viagens)):
-        """Revisão ou checklist da viagem pelo Planejador de Viagens. Só devolve propostas: quem grava é o portal, se a família aceitar."""
+        """Revisão, checklist ou sugestão de roteiro pelo Planejador de Viagens. Grava propostas pendentes; a viagem só muda se a família aceitar."""
         viagem = await request.app.state.viagens.carregar(usuario.claims, str(viagem_id))
         if viagem is None:
             raise HTTPException(status_code=404, detail="Viagem não encontrada")
+        if pedido.tipo == "roteiro" and not dias_a_sugerir(viagem):
+            return EventSourceResponse(_sem_dias_a_sugerir())  # nada a pedir ao modelo: não gasta chamada nem limite
         limitador: LimitadorDiario = request.app.state.limitador_viagens
         try:
             limitador.iniciar(usuario.id)
         except LimiteExcedido as e:
             raise HTTPException(status_code=429, detail=str(e)) from e
         estado = request.app.state
-        return EventSourceResponse(_eventos_analise(estado.planejador, estado.viagens, limitador, usuario, pedido.tipo, str(viagem_id), viagem))
+        agente = estado.sugestor_roteiro if pedido.tipo == "roteiro" else estado.planejador
+        return EventSourceResponse(_eventos_analise(agente, estado.viagens, limitador, usuario, pedido.tipo, str(viagem_id), viagem))
 
     @app.post("/v2/viagens/{viagem_id}/confirmacao")
     async def ler_confirmacao(viagem_id: UUID, pedido: PedidoConfirmacao, request: Request, usuario: Usuario = Depends(usuario_viagens)):

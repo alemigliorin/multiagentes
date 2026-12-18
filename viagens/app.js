@@ -468,6 +468,7 @@ async function decidir(p, situacao) {
 
 async function aceitar(p) {
   const D = S.atual;
+  if (p.tipo === 'dia') return (await gravarDia(p.dados || {})) && decidir(p, 'aceita');
   if (p.tipo === 'tarefa') {
     const nota = [p.detalhe, linkSeguro(p.fonte) ? 'Fonte: ' + p.fonte : '', p.confirmado === false ? 'Não confirmado no órgão oficial: confira antes.' : ''].filter(Boolean).join(' ');
     const tarefa = { id: uid(), viagem_id: D.viagem.id, grupo: p.grupo || null, titulo: String(p.titulo).slice(0, 200), prazo: /^\d{4}-\d{2}-\d{2}$/.test(p.prazo || '') ? p.prazo : null, nota, feito: false, ordem: proxOrdem(D.tarefas) };
@@ -477,12 +478,40 @@ async function aceitar(p) {
   return decidir(p, 'aceita');
 }
 
+// Dia sugerido: cria o dia (ou completa o que já existe na data, sem apagar nada) e acrescenta as atividades que faltam.
+async function gravarDia(d) {
+  const D = S.atual, vid = D.viagem.id;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.data || '')) return false;
+  let dia = D.dias.find((x) => x.data === d.data);
+  if (dia) {
+    const completo = { ...dia, titulo: dia.titulo || d.titulo || null, local: dia.local || d.local || null, dica: dia.dica || d.dica || null };
+    if (!(await salvar('dias', completo))) return false;
+  } else {
+    dia = { id: uid(), viagem_id: vid, data: d.data, titulo: d.titulo || null, local: d.local || null, dica: d.dica || null };
+    if (!(await salvar('dias', dia))) return false;
+    D.dias.push(dia);
+  }
+  const doDia = D.atividades.filter((a) => a.dia_id === dia.id);
+  const ja = new Set(doDia.map((a) => String(a.texto).trim().toLowerCase()));
+  let ordem = proxOrdem(doDia);
+  for (const a of d.atividades || []) {
+    if (!a.texto || ja.has(String(a.texto).trim().toLowerCase())) continue;
+    const nova = { id: uid(), viagem_id: vid, dia_id: dia.id, hora: a.hora || null, texto: String(a.texto).slice(0, 500), destaque: !!a.destaque, ordem: ordem++ };
+    if (!(await salvar('atividades', nova))) return false;
+    D.atividades.push(nova);
+  }
+  return true;
+}
+
+const ROTULO = { tarefa: ['Criar tarefa', 'Tarefa criada'], dia: ['Adicionar ao roteiro', 'Dia no roteiro'] };
+
 function listaPropostas(itens, alvo) {
   alvo.innerHTML = `<ul class="propostas">${itens.map((it, i) => `<li class="g-${esc(it.gravidade || 'baixa')}" data-i="${i}">
-      <div class="pt"><b>${esc(it.titulo)}</b>${it.gravidade ? `<span class="tag g-${esc(it.gravidade)}">${esc(GRAVIDADE[it.gravidade] || it.gravidade)}</span>` : ''}${it.confirmado === false ? '<span class="tag nc">não confirmado</span>' : ''}</div>
+      <div class="pt"><b>${esc(it.titulo)}</b>${it.gravidade && it.tipo !== 'dia' ? `<span class="tag g-${esc(it.gravidade)}">${esc(GRAVIDADE[it.gravidade] || it.gravidade)}</span>` : ''}${it.confirmado === false ? '<span class="tag nc">não confirmado</span>' : ''}</div>
       ${it.detalhe ? `<p>${esc(it.detalhe)}</p>` : ''}
+      ${it.tipo === 'dia' && it.dados?.atividades?.length ? `<ul class="tl mini">${it.dados.atividades.map((a) => `<li class="${a.destaque ? 'dest' : ''}"><time>${esc(a.hora || '')}</time><span>${esc(a.texto)}</span></li>`).join('')}</ul>${it.dados.dica ? `<p class="dica">${esc(it.dados.dica)}</p>` : ''}` : ''}
       <small>${esc([ORIGEM[it.origem], it.grupo].filter(Boolean).join(' · '))}${it.prazo ? ' · até ' + esc(ddmm(it.prazo)) : ''}${linkSeguro(it.fonte) ? ` · <a href="${esc(it.fonte)}" target="_blank" rel="noopener noreferrer">fonte</a>` : ''}</small>
-      <div class="decide"><button type="button" class="pri" data-ac="aceitar">${it.tipo === 'tarefa' ? 'Criar tarefa' : 'Aceitar'}</button><button type="button" data-ac="descartar">Descartar</button></div></li>`).join('')}</ul>`;
+      <div class="decide"><button type="button" class="pri" data-ac="aceitar">${(ROTULO[it.tipo] || ['Aceitar'])[0]}</button><button type="button" data-ac="descartar">Descartar</button></div></li>`).join('')}</ul>`;
   alvo.onclick = async (e) => {
     const b = e.target.closest('[data-ac]'); if (!b) return;
     const li = b.closest('li'); const it = itens[li.dataset.i];
@@ -490,7 +519,7 @@ function listaPropostas(itens, alvo) {
     const ok = b.dataset.ac === 'aceitar' ? await aceitar(it) : await decidir(it, 'descartada');
     if (!ok) { li.querySelectorAll('button').forEach((x) => (x.disabled = false)); return; }
     it.situacao = b.dataset.ac === 'aceitar' ? 'aceita' : 'descartada';
-    $('.decide', li).innerHTML = `<span class="feito">${it.situacao === 'aceita' ? (it.tipo === 'tarefa' ? 'Tarefa criada' : 'Aceita') : 'Descartada'}</span>`;
+    $('.decide', li).innerHTML = `<span class="feito">${it.situacao === 'aceita' ? (ROTULO[it.tipo] || [, 'Aceita'])[1] : 'Descartada'}</span>`;
     li.classList.add('decidida');
   };
 }
@@ -590,8 +619,7 @@ async function planejador(tipo) {
   const D = S.atual; if (!D) return;
   const v = D.viagem;
   const dlg = $('#dlg'), f = $('form', dlg);
-  const titulo = tipo === 'revisao' ? 'Revisão da viagem' : 'Checklist de preparação';
-  const acao = tipo === 'revisao' ? 'Criar tarefa' : 'Adicionar às tarefas';
+  const titulo = { revisao: 'Revisão da viagem', checklist: 'Checklist de preparação', roteiro: 'Sugestão de roteiro' }[tipo];
   f.innerHTML = `<h2>${titulo}</h2><div class="plan" aria-live="polite"><p class="andamento">O Planejador está analisando a viagem. Leva até um ou dois minutos.</p><ul class="buscas"></ul></div>
     <div class="acoes"><span></span><button value="fechar" class="pri">Fechar</button></div>`;
   f.onsubmit = null;
@@ -683,10 +711,11 @@ function abaRoteiro(D) {
       ${d.dica ? `<p class="dica">${esc(d.dica)}</p>` : ''}
       ${fts(d).length ? `<div class="gal">${fts(d).map((f) => `<figure data-foto="${f.id}"><img src="${esc(f.url)}" alt="${esc(f.legenda || '')}" loading="lazy"><figcaption>${esc(f.legenda || '')}${f.credito ? `<a href="${esc(f.credito_url || '#')}" target="_blank" rel="noopener">Foto: ${esc(f.credito)}</a>` : ''}</figcaption><button class="ic" data-ed-foto aria-label="Editar foto">✎</button></figure>`).join('')}</div>` : ''}
       <div class="botoes"><button data-nova-atv>+ Atividade</button><button data-nova-foto>+ Foto</button></div></div></article>`).join('') || '<div class="vazio">Roteiro vazio. Adicione o primeiro dia.</div>'}</div>
-    <button class="pri add" id="nd">Novo dia</button>`;
+    <div class="botoes-fim"><button class="pri add" id="nd">Novo dia</button>${temPlanejador() ? '<button class="add" id="sr">Sugerir roteiro</button>' : ''}</div>`;
   $('#corpo').onchange = null;
   $('#corpo').onclick = async (e) => {
     const vid = D.viagem.id;
+    if (e.target.closest('#sr')) return planejador('roteiro');
     if (e.target.closest('#nd')) {
       const ult = dias.at(-1); let prox = D.viagem.inicio || iso(hoje());
       if (ult) { const x = dt(ult.data); x.setDate(x.getDate() + 1); prox = iso(x); }
