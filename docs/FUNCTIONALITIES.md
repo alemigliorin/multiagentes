@@ -80,7 +80,15 @@ Base de roteiros do Copywriter.
 
 ### Portal de viagens
 
-Exige a permissão `viagens` (não a `multiagentes`): quem só usa o portal não acessa o chat. No portal, os botões **Revisar viagem** e **Gerar checklist** chamam esta rota; cada proposta vira tarefa só quando alguém clica em **Criar tarefa** (veja [viagens/README.md](../viagens/README.md)). A CSP do portal (`viagens/nginx.conf`) libera `https://api.migliorinlabs.cloud`: se o endereço da API mudar, mude lá também.
+Exige a permissão `viagens` (não a `multiagentes`): quem só usa o portal não acessa o chat. No portal, os botões **Revisar viagem** e **Gerar checklist** chamam esta rota; cada proposta fica guardada como pendente e vira tarefa só quando alguém clica em **Criar tarefa** (ou some com **Descartar**), na hora ou depois, no painel **Ver propostas** (veja [viagens/README.md](../viagens/README.md)). A CSP do portal (`viagens/nginx.conf`) libera `https://api.migliorinlabs.cloud`: se o endereço da API mudar, mude lá também.
+
+### Sugerir roteiro (`POST /v2/viagens/{id}/analise` com `tipo = "roteiro"`)
+
+Mesma rota e mesmos eventos da revisão, com outro agente (`sugestor_roteiro`, mesmo modelo e mesma busca, até 8 buscas). Sugere o roteiro só dos dias da viagem sem dia montado ou com até 2 atividades, uma proposta por dia (`tipo = "dia"`, título "Roteiro de dd/mm (dia): tema", `dados` com `data`, `titulo`, `local`, `dica` e `atividades`). Datas fora dessa lista e datas repetidas são descartadas. Quando nenhum dia precisa de sugestão, a rota responde na hora, sem chamar o modelo e sem contar no limite. No portal, **Sugerir roteiro** (aba Roteiro); **Adicionar ao roteiro** cria o dia ou completa o existente (preenche título, cidade e dica vazios, sem apagar nada) e acrescenta as atividades que ainda não estão lá.
+
+### Colar confirmação (`POST /v2/viagens/{id}/confirmacao`)
+
+Recebe `{"texto": "..."}` (20 a 20 000 caracteres), o texto de um e-mail de confirmação de reserva, e devolve os dados lidos sem gravar nada: `reconhecida`, `resumo`, `reserva` (tipo, título, situação, data, hora, código, contato, nota), `custo` (item, valor, moeda, pago) e os ids da reserva, do custo e da tarefa aberta que a confirmação resolve (`reserva_id`, `custo_id`, `tarefa_id`, ou `null`). O modelo (`VIAGENS_MODEL_ID`, sem busca) recebe as listas da viagem numeradas e responde números; o backend troca por ids e descarta número fora da lista. O texto colado vai delimitado e vale só como dado. Exige a permissão `viagens` (a conta só de leitura recebe 403) e conta no mesmo limite diário das análises. No portal, **Colar confirmação** (aba Reservas) abre um formulário editável com a reserva, o custo e a tarefa; só grava quando a pessoa clica em **Gravar**, com a conta dela.
 
 **`POST /v2/viagens/{viagem_id}/analise`** — corpo `{"tipo": "revisao" | "checklist"}`. O backend lê a viagem com as claims do token de quem pediu (as regras de acesso do schema `viagens` valem como no navegador); sem acesso ou inexistente → `404`. Responde em streaming (SSE):
 
@@ -92,7 +100,9 @@ Exige a permissão `viagens` (não a `multiagentes`): quem só usa o portal não
 | `fim` | — | Terminou |
 | `erro` | `mensagem` | Falhou (o limite é liberado) |
 
-Cada item: `titulo`, `detalhe`, `grupo`, `gravidade` (`alta`, `media`, `baixa`), `prazo` (data ou `null`), `fonte` (link ou `null`), `confirmado`. Limite: uma análise por vez e `VIAGENS_LIMITE_DIARIO` (padrão 20) a cada 24 horas por usuário → `429`. O limite fica em memória e zera a cada deploy.
+O `resultado` traz `resumo`, `itens` e `repetidas`. Cada item já vem gravado em `viagens.propostas` como pendente, em nome de quem pediu (o RLS vale), com `id`, `origem` (`revisao` ou `checklist`), `tipo` (`tarefa`), `titulo`, `detalhe`, `grupo`, `gravidade` (`alta`, `media`, `baixa`), `prazo` (data ou `null`), `fonte` (link ou `null`), `confirmado` e `situacao`. Propostas que repetem uma já registrada na viagem (pendente, aceita ou descartada, comparando o título sem acento, caixa nem pontuação) não são gravadas e contam em `repetidas`; o Planejador também recebe essa lista para não sugerir de novo o que a família descartou. Limite: uma análise por vez e `VIAGENS_LIMITE_DIARIO` (padrão 20) a cada 24 horas por usuário → `429`. O limite fica em memória e zera a cada deploy.
+
+**`GET /v2/viagens/{viagem_id}/roteiro.pdf`** — o roteiro em PDF, montado a partir do banco: capa com período, resumo, lista dos dias e todas as reservas, depois um dia por página com a programação e as reservas daquele dia. Com `?dia=AAAA-MM-DD`, só a página desse dia (dia fora da viagem → `404`; data inválida → `422`). Leva código e contato das reservas, que é o que se usa sem internet; não leva links (no papel não abrem), tarefas nem custos. Aceita a permissão `viagens` (botão **Roteiro em PDF** no portal) ou `viagens-leitura` (o Hermes, que pede o mesmo arquivo). Responde `application/pdf` com `Content-Disposition: attachment`. Gerado com fpdf2 e fontes padrão do PDF: acentos saem certos, emoji é descartado.
 
 ### Saúde
 

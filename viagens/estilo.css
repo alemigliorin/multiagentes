@@ -136,3 +136,20 @@ dialog .acoes span{flex:1}
   .dia .dh .n{font-size:28px}
   #quem span{display:none}
 }
+/* Propostas do Planejador (3b) */
+.prox.pend{background:light-dark(#dbeafb,#16365a);color:light-dark(#174e86,#9cc8f2);display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between}
+.prox.pend button{min-height:36px;padding:4px 14px;font-size:14px}
+.mut{color:var(--mut);font-size:14px;margin:0 0 10px}
+.propostas .decide{display:flex;gap:8px;flex-wrap:wrap}
+.propostas .decide button.pri{background:var(--sky);border-color:var(--sky);color:#fff}
+.propostas .decide .feito{font-size:14px;font-weight:600;color:var(--ok);margin-top:6px}
+.propostas li.decidida{opacity:.6}
+/* Colar confirmação (3b) */
+dialog fieldset{border:1px solid var(--line);border-radius:12px;padding:10px 14px 4px;margin:0 0 12px}
+dialog legend{font-weight:600;padding:0 6px}
+dialog .andamento{color:var(--mut);font-size:14px}
+/* Sugestão de roteiro (3b) */
+.propostas .tl.mini{margin:4px 0}
+.propostas .tl.mini li{grid-template-columns:4em minmax(0,1fr);padding:2px 0;font-size:14px}
+.propostas .tl.mini time,.propostas .tl.mini span{padding-top:0;font-size:14px}
+.propostas .dica{font-size:14px;color:var(--mut)}

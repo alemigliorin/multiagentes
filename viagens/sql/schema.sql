@@ -107,6 +107,30 @@ create table if not exists viagens.fotos (
   ordem       int not null default 0
 );
 
+-- Propostas do Planejador de Viagens (revisão, checklist, confirmação colada, roteiro; no futuro, o Hermes).
+-- A IA só propõe: cada proposta fica pendente até alguém aceitar (o portal grava o item em "dados") ou
+-- descartar. As descartadas continuam aqui para o Planejador não sugerir de novo.
+create table if not exists viagens.propostas (
+  id           uuid primary key default gen_random_uuid(),
+  viagem_id    uuid not null references viagens.viagens on delete cascade,
+  origem       text not null,
+  tipo         text not null default 'tarefa',
+  titulo       text not null,
+  detalhe      text,
+  grupo        text,
+  gravidade    text,
+  prazo        date,
+  fonte        text,
+  confirmado   boolean not null default true,
+  dados        jsonb not null default '{}'::jsonb,
+  situacao     text not null default 'pendente' check (situacao in ('pendente', 'aceita', 'descartada')),
+  criado_em    timestamptz not null default now(),
+  criado_por   text,
+  decidido_em  timestamptz,
+  decidido_por text
+);
+create index if not exists propostas_viagem on viagens.propostas (viagem_id, situacao);
+
 -- Só a API autenticada enxerga o schema; as regras abaixo decidem o resto.
 revoke all on schema viagens from anon;
 grant usage on schema viagens to authenticated;
@@ -120,7 +144,7 @@ create policy quem_tem_acesso_le on viagens.membros for select to authenticated 
 do $$
 declare t text;
 begin
-  foreach t in array array['viagens','tarefas','custos','reservas','dias','atividades','fotos'] loop
+  foreach t in array array['viagens','tarefas','custos','reservas','dias','atividades','fotos','propostas'] loop
     execute format('grant select, insert, update, delete on viagens.%I to authenticated', t);
     execute format('alter table viagens.%I enable row level security', t);
     execute format('drop policy if exists quem_tem_acesso on viagens.%I', t);
@@ -145,9 +169,9 @@ create policy viagens_fotos_apaga on storage.objects for delete to authenticated
   using (bucket_id = 'viagens-fotos' and viagens.tem_acesso());
 
 -- Leitura só, para agentes (por exemplo, o Hermes no WhatsApp consultando o roteiro do dia).
--- Conta com "viagens-leitura" em app_metadata.apps (e sem "viagens") lê viagens, dias, atividades e
--- reservas, e não grava nada: as regras "quem_tem_acesso" acima continuam exigindo "viagens" para
--- inserir, alterar ou apagar. Custos, tarefas, membros e fotos ficam de fora.
+-- Conta com "viagens-leitura" em app_metadata.apps (e sem "viagens") lê viagens, dias, atividades,
+-- reservas e tarefas (lembretes e pendências), e não grava nada: as regras "quem_tem_acesso" acima
+-- continuam exigindo "viagens" para inserir, alterar ou apagar. Custos, membros e fotos ficam de fora.
 create or replace function viagens.so_leitura() returns boolean
 language sql stable set search_path = '' as $$
   select coalesce((auth.jwt() -> 'app_metadata' -> 'apps') ? 'viagens-leitura', false);
@@ -157,7 +181,7 @@ grant execute on function viagens.so_leitura() to authenticated;
 do $$
 declare t text;
 begin
-  foreach t in array array['viagens','dias','atividades','reservas'] loop
+  foreach t in array array['viagens','dias','atividades','reservas','tarefas'] loop
     execute format('drop policy if exists so_leitura on viagens.%I', t);
     execute format('create policy so_leitura on viagens.%I for select to authenticated using (viagens.so_leitura())', t);
   end loop;
