@@ -27,6 +27,7 @@ from config.settings import settings
 from dados.transcricoes import normalizar_criador
 from grafo.documentos import PdfInvalido, criar_embeddings, dividir_em_trechos, ler_pdf
 from grafo.equipe import Servicos
+from grafo.especialistas.leitor_confirmacao import LIMITE_TEXTO, criar_leitor, montar_resposta, pedido_de_leitura
 from grafo.especialistas.planejador_viagens import TipoAnalise, criar_planejador, pedido_de_analise
 from grafo.memoria import abrir_banco
 from grafo.midia.armazem import ArmazemSupabase
@@ -53,6 +54,10 @@ class PedidoChat(BaseModel):
 
 class PedidoAnalise(BaseModel):
     tipo: TipoAnalise
+
+
+class PedidoConfirmacao(BaseModel):
+    texto: str = Field(min_length=20, max_length=LIMITE_TEXTO)
 
 
 def thread_de(usuario: Usuario, conversa_id: str) -> dict:
@@ -148,6 +153,7 @@ def criar_app(
     viagens=None,
     planejador=None,
     limitador_viagens: LimitadorDiario | None = None,
+    leitor_confirmacao=None,
 ) -> FastAPI:
     @asynccontextmanager
     async def ciclo_de_vida(app: FastAPI):
@@ -158,7 +164,7 @@ def criar_app(
         if grafo is not None:  # testes: usam só as peças injetadas, sem clientes de serviços reais
             estado.grafo, estado.conversas, estado.documentos, estado.midias, estado.transcricoes = grafo, conversas, documentos, midias, transcricoes
             estado.embeddings, estado.transcritor, estado.armazem = embeddings, transcritor, armazem
-            estado.viagens, estado.planejador = viagens, planejador
+            estado.viagens, estado.planejador, estado.leitor_confirmacao = viagens, planejador, leitor_confirmacao
             yield
             return
         estado.embeddings = embeddings or criar_embeddings()
@@ -176,6 +182,7 @@ def criar_app(
             estado.grafo = criar_orquestrador(checkpointer=banco.memoria, servicos=servicos)
             estado.conversas, estado.documentos, estado.midias, estado.transcricoes = banco.conversas, banco.documentos, banco.midias, banco.transcricoes
             estado.viagens, estado.planejador = banco.viagens, planejador or criar_planejador()
+            estado.leitor_confirmacao = leitor_confirmacao or criar_leitor()
             yield
 
     app = FastAPI(title="Multiagentes (LangGraph)", lifespan=ciclo_de_vida)
@@ -303,6 +310,27 @@ def criar_app(
             raise HTTPException(status_code=429, detail=str(e)) from e
         estado = request.app.state
         return EventSourceResponse(_eventos_analise(estado.planejador, estado.viagens, limitador, usuario, pedido.tipo, str(viagem_id), viagem))
+
+    @app.post("/v2/viagens/{viagem_id}/confirmacao")
+    async def ler_confirmacao(viagem_id: UUID, pedido: PedidoConfirmacao, request: Request, usuario: Usuario = Depends(usuario_viagens)):
+        """Lê o texto colado de uma confirmação de reserva e devolve os dados para o portal revisar. Não grava nada."""
+        estado = request.app.state
+        viagem = await estado.viagens.carregar_confirmacao(usuario.claims, str(viagem_id))
+        if viagem is None:
+            raise HTTPException(status_code=404, detail="Viagem não encontrada")
+        limitador: LimitadorDiario = estado.limitador_viagens
+        try:
+            limitador.iniciar(usuario.id)
+        except LimiteExcedido as e:
+            raise HTTPException(status_code=429, detail=str(e)) from e
+        try:
+            leitura = await estado.leitor_confirmacao.ainvoke(pedido_de_leitura(pedido.texto, viagem))
+        except Exception as e:
+            log.exception("Erro ao ler confirmação")
+            raise HTTPException(status_code=502, detail="Não foi possível ler a confirmação. Tente de novo.") from e
+        finally:
+            limitador.finalizar(usuario.id)
+        return montar_resposta(leitura, viagem)
 
     @app.get("/v2/viagens/{viagem_id}/roteiro.pdf")
     async def roteiro_pdf(viagem_id: UUID, request: Request, dia: date | None = Query(default=None), usuario: Usuario = Depends(leitor_viagens)):

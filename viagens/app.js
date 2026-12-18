@@ -81,6 +81,20 @@ async function criarApi() {
           }
         }
       },
+      // Colar confirmação: o backend lê o e-mail colado e devolve os dados para revisar (não grava nada)
+      async lerConfirmacao(viagemId, texto) {
+        const chamar = async () => fetch(`${CONFIG.apiUrl.replace(/\/$/, '')}/v2/viagens/${encodeURIComponent(viagemId)}/confirmacao`, {
+          method: 'POST', body: JSON.stringify({ texto }),
+          headers: { Authorization: 'Bearer ' + (await this.sessao())?.access_token, 'Content-Type': 'application/json' },
+        });
+        let r = await chamar();
+        if (r.status === 403) { await sb.auth.refreshSession(); r = await chamar(); }
+        if (!r.ok) {
+          const detalhe = await r.json().then((j) => (typeof j.detail === 'string' ? j.detail : ''), () => '');
+          throw new Error(detalhe || `erro ${r.status}`);
+        }
+        return r.json();
+      },
       // Roteiro em PDF, gerado no backend a partir do banco (o mesmo arquivo que o Hermes pede)
       async roteiroPdf(viagemId) {
         const chamar = async () => fetch(`${CONFIG.apiUrl.replace(/\/$/, '')}/v2/viagens/${encodeURIComponent(viagemId)}/roteiro.pdf`, {
@@ -168,6 +182,18 @@ function campo([k, rot, tipo, req, op], v, listas) {
   return `<label>${esc(rot)}<input type="${tipo}" name="${k}" value="${esc(v)}"${r}${lista}${extra}>${dl}</label>`;
 }
 
+function lerCampos(f, tabela) {
+  const dados = {};
+  for (const [k, , tipo] of CAMPOS[tabela]) {
+    const el = f.elements[k];
+    if (tipo === 'checkbox') dados[k] = el.checked;
+    else if (tipo === 'file') dados[k] = el.files[0] || null;
+    else if (tipo === 'number') dados[k] = el.value === '' ? null : Number(el.value);
+    else dados[k] = el.value.trim() || null;
+  }
+  return dados;
+}
+
 function editar(tabela, row, { titulo, novo = false, listas = {} } = {}) {
   return new Promise((resolve) => {
     const dlg = $('#dlg'); const f = $('form', dlg);
@@ -176,14 +202,7 @@ function editar(tabela, row, { titulo, novo = false, listas = {} } = {}) {
     let dados = null;
     f.onsubmit = (e) => {
       if (e.submitter?.value !== 'ok') return;
-      dados = {};
-      for (const [k, , tipo] of CAMPOS[tabela]) {
-        const el = f.elements[k];
-        if (tipo === 'checkbox') dados[k] = el.checked;
-        else if (tipo === 'file') dados[k] = el.files[0] || null;
-        else if (tipo === 'number') dados[k] = el.value === '' ? null : Number(el.value);
-        else dados[k] = el.value.trim() || null;
-      }
+      dados = lerCampos(f, tabela);
     };
     const ap = $('[data-apagar]', f);
     if (ap) ap.onclick = () => { if (confirm('Apagar este item? Não dá para desfazer.')) dlg.close('apagar'); };
@@ -476,6 +495,83 @@ function listaPropostas(itens, alvo) {
   };
 }
 
+// Colar confirmação (3b): lê o e-mail no backend e abre um formulário editável; só grava ao clicar em Gravar.
+function colarConfirmacao() {
+  const D = S.atual; if (!D) return;
+  const dlg = $('#dlg'), f = $('form', dlg);
+  f.innerHTML = `<h2>Colar confirmação</h2>
+    <p class="mut">Cole o texto do e-mail de confirmação (voo, hotel, aluguel, passeio, seguro). O Planejador preenche a reserva, o custo e a tarefa ligada, e você revisa antes de gravar. O texto vai para o modelo de IA: apague antes dados de cartão.</p>
+    <label>Texto da confirmação<textarea name="texto" rows="10" required minlength="20" maxlength="20000"></textarea></label>
+    <div class="acoes"><span class="andamento"></span><button value="cancelar" formnovalidate>Cancelar</button><button value="ok" class="pri">Ler confirmação</button></div>`;
+  dlg.onclose = () => { f.innerHTML = ''; };
+  f.onsubmit = async (e) => {
+    if (e.submitter?.value !== 'ok') return;
+    e.preventDefault();
+    const b = e.submitter; b.disabled = true; $('.andamento', f).textContent = 'Lendo a confirmação…';
+    try {
+      revisarConfirmacao(await api.lerConfirmacao(D.viagem.id, f.elements.texto.value));
+    } catch (err) {
+      $('.andamento', f).textContent = 'Não deu para ler: ' + err.message; b.disabled = false;
+    }
+  };
+  dlg.returnValue = '';
+  dlg.showModal();
+  f.elements.texto.focus();
+}
+
+function revisarConfirmacao(L) {
+  const D = S.atual, dlg = $('#dlg'), f = $('form', dlg);
+  if (!L.reconhecida) {
+    f.innerHTML = `<h2>Colar confirmação</h2><p>${esc(L.resumo || 'O texto não parece uma confirmação de reserva.')}</p><div class="acoes"><span></span><button value="fechar" class="pri">Fechar</button></div>`;
+    f.onsubmit = null; return;
+  }
+  const semVazios = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v !== null && v !== ''));
+  const lida = semVazios(L.reserva);
+  const reservaDe = (id) => ({ situacao: 'reservado', ...(D.reservas.find((r) => r.id === id) || {}), ...lida });
+  const c = L.custo || {};
+  const emReais = !c.moeda || c.moeda.toUpperCase() === 'BRL';
+  const tarefa = D.tarefas.find((t) => t.id === L.tarefa_id);
+  const opcoes = (lista, rot, sel, nova) => `<option value="">${nova}</option>` + lista.map((x) => `<option value="${x.id}"${x.id === sel ? ' selected' : ''}>${esc(rot(x))}</option>`).join('');
+  f.innerHTML = `<h2>Revisar confirmação</h2><p class="mut">${esc(L.resumo)} Confira e corrija antes de gravar.</p>
+    <fieldset><legend>Reserva</legend>
+      <label>Gravar em<select name="_reserva">${opcoes(D.reservas, (r) => `${r.tipo || 'Reserva'} · ${r.titulo}${r.situacao ? ' (' + r.situacao + ')' : ''}`, L.reserva_id, 'Nova reserva')}</select></label>
+      <div class="campos-reserva">${CAMPOS.reservas.map((cp) => campo(cp, reservaDe(L.reserva_id)[cp[0]], {})).join('')}</div></fieldset>
+    <fieldset><legend>Custo</legend>
+      <label class="chk"><input type="checkbox" name="_custo"${c.valor != null ? ' checked' : ''}> Lançar o custo</label>
+      <label>Gravar em<select name="_custoAlvo">${opcoes(D.custos, (x) => x.item, L.custo_id, 'Novo custo')}</select></label>
+      <label>Item<input name="_citem" value="${esc(c.item || lida.titulo || '')}"></label>
+      <label>Valor (R$)<input type="number" name="_cvalor" inputmode="decimal" step="any" min="0" value="${emReais && c.valor != null ? esc(c.valor) : ''}"></label>
+      ${!emReais && c.valor != null ? `<small class="mut">No e-mail: ${esc(c.moeda)} ${esc(Number(c.valor).toLocaleString('pt-BR'))}. Informe o valor em reais.</small>` : ''}
+      <label class="chk"><input type="checkbox" name="_cpago"${c.pago ? ' checked' : ''}> Já foi pago</label></fieldset>
+    ${tarefa ? `<fieldset><legend>Tarefa</legend><label class="chk"><input type="checkbox" name="_tarefa" checked> Marcar como feita: ${esc(tarefa.titulo)}</label></fieldset>` : ''}
+    <div class="acoes"><span></span><button value="cancelar" formnovalidate>Cancelar</button><button value="ok" class="pri">Gravar</button></div>`;
+  f.elements._reserva.onchange = () => {
+    const r = reservaDe(f.elements._reserva.value || null);
+    $('.campos-reserva', f).innerHTML = CAMPOS.reservas.map((cp) => campo(cp, r[cp[0]], {})).join('');
+  };
+  f.onsubmit = async (e) => {
+    if (e.submitter?.value !== 'ok') return;
+    e.preventDefault();
+    e.submitter.disabled = true;
+    const el = f.elements;
+    const existente = D.reservas.find((r) => r.id === el._reserva.value);
+    const reserva = existente ? { ...existente, ...lerCampos(f, 'reservas') } : { id: uid(), viagem_id: D.viagem.id, ordem: proxOrdem(D.reservas), ...lerCampos(f, 'reservas') };
+    let ok = await salvar('reservas', reserva);
+    if (ok && el._custo.checked) {
+      const valor = el._cvalor.value === '' ? null : Number(el._cvalor.value);
+      const pago = el._cpago.checked ? valor : null;
+      const atual = D.custos.find((x) => x.id === el._custoAlvo.value);
+      const item = el._citem.value.trim() || reserva.titulo;
+      const custo = atual
+        ? { ...atual, item, ...(valor != null ? { minimo: valor, maximo: valor, estimado: false } : {}), ...(pago != null ? { pago } : {}) }
+        : { id: uid(), viagem_id: D.viagem.id, ordem: proxOrdem(D.custos), item, minimo: valor, maximo: valor, pago, estimado: valor == null };
+      ok = await salvar('custos', custo);
+    }
+    if (ok && tarefa && el._tarefa?.checked) ok = await salvar('tarefas', { ...tarefa, feito: true, feito_em: iso(hoje()), feito_por: eu?.nome || eu?.email || null });
+    if (ok) { aviso('Confirmação gravada.'); dlg.close(); recarregar(); } else e.submitter.disabled = false;
+  };
+}
+
 function painelPropostas() {
   const D = S.atual; if (!D) return;
   const dlg = $('#dlg'), f = $('form', dlg);
@@ -559,9 +655,10 @@ function abaReservas(D) {
   $('#corpo').innerHTML = `<div class="reservas">${rs.map((r) => `<article class="reserva" data-id="${r.id}"><div><div class="tipo">${esc(r.tipo || 'Reserva')}<span class="tag ${esc((r.situacao || '').replace(' ', '-'))}">${esc(r.situacao)}</span></div><h3>${esc(r.titulo)}</h3></div>
       <button class="ic" data-ed aria-label="Editar reserva">✎</button><dl>${linha('Quando', esc([ddmm(r.data), r.hora].filter(Boolean).join(' · ')))}${linha('Código', esc(r.codigo))}${linha('Contato', esc(r.contato))}
       ${linha('Link', r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">abrir</a>` : '')}${linha('Nota', esc(r.nota))}</dl></article>`).join('') || '<div class="vazio">Nenhuma reserva ainda.</div>'}</div>
-    <button class="pri add" id="nr">Nova reserva</button>`;
+    <div class="botoes-fim"><button class="pri add" id="nr">Nova reserva</button>${temPlanejador() ? '<button class="add" id="cc">Colar confirmação</button>' : ''}</div>`;
   $('#corpo').onchange = null;
   $('#corpo').onclick = async (e) => {
+    if (e.target.closest('#cc')) return colarConfirmacao();
     if (e.target.closest('#nr')) {
       const r = await editar('reservas', { situacao: 'a reservar' }, { titulo: 'Nova reserva', novo: true });
       if (r.acao === 'salvar' && (await salvar('reservas', { id: uid(), viagem_id: D.viagem.id, ordem: proxOrdem(rs), ...r.dados, situacao: r.dados.situacao || 'a reservar' }))) recarregar();

@@ -28,6 +28,10 @@ insert into viagens.propostas (viagem_id, origem, tipo, titulo, detalhe, grupo, 
 values (%(viagem_id)s, %(origem)s, %(tipo)s, %(titulo)s, %(detalhe)s, %(grupo)s, %(gravidade)s, %(prazo)s, %(fonte)s, %(confirmado)s, %(dados)s, %(criado_por)s)
 returning id, origem, tipo, titulo, detalhe, grupo, gravidade, prazo, fonte, confirmado, dados, situacao
 """
+# Confirmação colada: listas com id, para o leitor apontar a reserva, o custo e a tarefa que a confirmação resolve
+SQL_CONF_RESERVAS = "select id, tipo, titulo, situacao, data from viagens.reservas where viagem_id = %s order by data nulls last, ordem"
+SQL_CONF_CUSTOS = "select id, item from viagens.custos where viagem_id = %s order by ordem"
+SQL_CONF_TAREFAS = "select id, grupo, titulo from viagens.tarefas where viagem_id = %s and not feito order by ordem"
 CAMPOS_PROPOSTA = ("tipo", "titulo", "detalhe", "grupo", "gravidade", "prazo", "fonte", "confirmado", "dados")
 
 
@@ -80,6 +84,20 @@ class ViagensPostgres:
                 linha.update(tipo=linha["tipo"] or "tarefa", confirmado=linha["confirmado"] is not False, dados=Jsonb(linha["dados"] or {}))
                 gravadas.append(await (await conn.execute(SQL_NOVA_PROPOSTA, {**linha, "viagem_id": viagem_id, "origem": origem, "criado_por": criado_por})).fetchone())
             return gravadas
+
+    async def carregar_confirmacao(self, claims: dict, viagem_id: str) -> dict | None:
+        """Viagem com reservas, custos e tarefas abertas (com id), para casar uma confirmação colada."""
+        async with self.pool.connection() as conn, conn.transaction():
+            await self._assumir(conn, claims)
+            viagem = await (await conn.execute(SQL_VIAGEM, (viagem_id,))).fetchone()
+            if viagem is None:
+                return None
+            return {
+                **viagem,
+                "reservas": await (await conn.execute(SQL_CONF_RESERVAS, (viagem_id,))).fetchall(),
+                "custos": await (await conn.execute(SQL_CONF_CUSTOS, (viagem_id,))).fetchall(),
+                "tarefas": await (await conn.execute(SQL_CONF_TAREFAS, (viagem_id,))).fetchall(),
+            }
 
     async def carregar_roteiro(self, claims: dict, viagem_id: str) -> dict | None:
         """Só o que vai no roteiro em PDF: viagem, dias, atividades e reservas com código e contato.
@@ -135,6 +153,12 @@ class ViagensEmMemoria:
             existentes.append(nova)
             gravadas.append(nova)
         return gravadas
+
+    async def carregar_confirmacao(self, claims: dict, viagem_id: str) -> dict | None:
+        viagem = await self.carregar(claims, viagem_id)
+        if viagem is None:
+            return None
+        return {**viagem, "tarefas": [t for t in viagem.get("tarefas") or [] if not t.get("feito")]}
 
     async def carregar_roteiro(self, claims: dict, viagem_id: str) -> dict | None:
         apps = (claims.get("app_metadata") or {}).get("apps") or []

@@ -144,3 +144,7 @@ dialog .acoes span{flex:1}
 .propostas .decide button.pri{background:var(--sky);border-color:var(--sky);color:#fff}
 .propostas .decide .feito{font-size:14px;font-weight:600;color:var(--ok);margin-top:6px}
 .propostas li.decidida{opacity:.6}
+/* Colar confirmação (3b) */
+dialog fieldset{border:1px solid var(--line);border-radius:12px;padding:10px 14px 4px;margin:0 0 12px}
+dialog legend{font-weight:600;padding:0 6px}
+dialog .andamento{color:var(--mut);font-size:14px}

@@ -82,6 +82,10 @@ Base de roteiros do Copywriter.
 
 Exige a permissão `viagens` (não a `multiagentes`): quem só usa o portal não acessa o chat. No portal, os botões **Revisar viagem** e **Gerar checklist** chamam esta rota; cada proposta fica guardada como pendente e vira tarefa só quando alguém clica em **Criar tarefa** (ou some com **Descartar**), na hora ou depois, no painel **Ver propostas** (veja [viagens/README.md](../viagens/README.md)). A CSP do portal (`viagens/nginx.conf`) libera `https://api.migliorinlabs.cloud`: se o endereço da API mudar, mude lá também.
 
+### Colar confirmação (`POST /v2/viagens/{id}/confirmacao`)
+
+Recebe `{"texto": "..."}` (20 a 20 000 caracteres), o texto de um e-mail de confirmação de reserva, e devolve os dados lidos sem gravar nada: `reconhecida`, `resumo`, `reserva` (tipo, título, situação, data, hora, código, contato, nota), `custo` (item, valor, moeda, pago) e os ids da reserva, do custo e da tarefa aberta que a confirmação resolve (`reserva_id`, `custo_id`, `tarefa_id`, ou `null`). O modelo (`VIAGENS_MODEL_ID`, sem busca) recebe as listas da viagem numeradas e responde números; o backend troca por ids e descarta número fora da lista. O texto colado vai delimitado e vale só como dado. Exige a permissão `viagens` (a conta só de leitura recebe 403) e conta no mesmo limite diário das análises. No portal, **Colar confirmação** (aba Reservas) abre um formulário editável com a reserva, o custo e a tarefa; só grava quando a pessoa clica em **Gravar**, com a conta dela.
+
 **`POST /v2/viagens/{viagem_id}/analise`** — corpo `{"tipo": "revisao" | "checklist"}`. O backend lê a viagem com as claims do token de quem pediu (as regras de acesso do schema `viagens` valem como no navegador); sem acesso ou inexistente → `404`. Responde em streaming (SSE):
 
 | Evento | Dados | Quando |
