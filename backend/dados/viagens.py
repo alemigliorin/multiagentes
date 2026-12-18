@@ -41,6 +41,7 @@ SQL_VIAJANTES = "select nome, papel, nascimento, observacoes from viagens.viajan
 SQL_PASSADAS = "select id, nome, destino, inicio, fim, resumo from viagens.viagens where fim < %s order by inicio desc limit 5"
 SQL_CUSTOS_PASSADAS = "select viagem_id, item, minimo, maximo, pago from viagens.custos where viagem_id = any(%s) order by ordem"
 SQL_NOVA_MENSAGEM = "insert into viagens.mensagens (rascunho_id, papel, autor, texto, buscas) values (%s, %s, %s, %s, %s)"
+SQL_ESBOCO = "update viagens.rascunhos set esboco = %s, atualizado_em = now() where id = %s"
 SQL_ATUALIZA_RASCUNHO = "update viagens.rascunhos set titulo = %s, etapa = %s, esboco = %s, atualizado_em = now() where id = %s"
 CAMPOS_PROPOSTA = ("tipo", "titulo", "detalhe", "grupo", "gravidade", "prazo", "fonte", "confirmado", "dados")
 
@@ -157,6 +158,11 @@ class ViagensPostgres:
             await conn.execute(SQL_NOVA_MENSAGEM, (rascunho_id, "agente", "Condutor", resposta, Jsonb(buscas)))
             await conn.execute(SQL_ATUALIZA_RASCUNHO, (titulo, etapa, Jsonb(esboco), rascunho_id))
 
+    async def gravar_esboco(self, claims: dict, rascunho_id: str, esboco: dict):
+        async with self.pool.connection() as conn, conn.transaction():
+            await self._assumir(conn, claims)
+            await conn.execute(SQL_ESBOCO, (Jsonb(esboco), rascunho_id))
+
     @staticmethod
     async def _autor(conn, claims: dict) -> str:
         membro = await (await conn.execute(SQL_MEMBRO, (claims.get("email") or "",))).fetchone()
@@ -246,6 +252,9 @@ class ViagensEmMemoria:
         r = self.rascunhos[rascunho_id]
         r["mensagens"].append({"papel": "agente", "autor": "Condutor", "texto": resposta, "buscas": buscas})
         r.update(titulo=titulo, etapa=etapa, esboco=esboco)
+
+    async def gravar_esboco(self, claims: dict, rascunho_id: str, esboco: dict):
+        self.rascunhos[rascunho_id]["esboco"] = esboco
 
     async def carregar_roteiro(self, claims: dict, viagem_id: str) -> dict | None:
         apps = (claims.get("app_metadata") or {}).get("apps") or []

@@ -94,9 +94,11 @@ async function criarApi() {
         }
         return r.json();
       },
-      async conversar(rascunhoId, texto, aoEvento, sinal) {
-        const chamar = async () => fetch(`${CONFIG.apiUrl.replace(/\/$/, '')}/v2/viagens/rascunhos/${encodeURIComponent(rascunhoId)}/mensagens`, {
-          method: 'POST', signal: sinal, body: JSON.stringify({ texto }),
+      conversar(rascunhoId, texto, aoEvento, sinal) { return this.sse(`rascunhos/${encodeURIComponent(rascunhoId)}/mensagens`, { texto }, aoEvento, sinal); },
+      montarPlano(rascunhoId, inicio, fim, aoEvento, sinal) { return this.sse(`rascunhos/${encodeURIComponent(rascunhoId)}/plano`, { inicio, fim }, aoEvento, sinal); },
+      async sse(caminho, corpo, aoEvento, sinal) {
+        const chamar = async () => fetch(`${CONFIG.apiUrl.replace(/\/$/, '')}/v2/viagens/${caminho}`, {
+          method: 'POST', signal: sinal, body: JSON.stringify(corpo),
           headers: { Authorization: 'Bearer ' + (await this.sessao())?.access_token, 'Content-Type': 'application/json' },
         });
         let r = await chamar();
@@ -198,6 +200,7 @@ async function reduzir(arquivo) {
 
 // ---------- formulário genérico ----------
 const CAMPOS = {
+  datas_plano: [['inicio', 'Ida', 'date', 1], ['fim', 'Volta', 'date', 1]],
   viagens: [['nome', 'Nome da viagem', 'text', 1], ['destino', 'Destino', 'text'], ['inicio', 'Ida', 'date', 1], ['fim', 'Volta', 'date', 1], ['resumo', 'Resumo (quem vai, base, ideia geral)', 'textarea'], ['capa', 'Foto de capa (endereço da imagem)', 'text']],
   tarefas: [['titulo', 'Tarefa', 'text', 1], ['grupo', 'Grupo', 'text', 0, 'grupos'], ['prazo', 'Prazo', 'date'], ['nota', 'Observação', 'textarea']],
   custos: [['item', 'Item', 'text', 1], ['minimo', 'Previsto, mínimo (R$)', 'number'], ['maximo', 'Previsto, máximo (R$)', 'number'], ['pago', 'Já pago (R$)', 'number'], ['estimado', 'O valor ainda é estimativa', 'checkbox']],
@@ -442,7 +445,40 @@ function painelEsboco(r) {
     ${sec('Custos estimados', custos.length ? `<table>${custos.map((c) => `<tr><td>${esc(c.bloco)}${c.nota ? `<br><small>${esc(c.nota)}</small>` : ''}</td><td>${faixa(c.minimo, c.maximo)}</td></tr>`).join('')}<tr class="tot"><td>Total</td><td>${faixa(tot('minimo'), tot('maximo'))}</td></tr></table>` : '')}
     ${sec('Atenção', e.atencao?.length ? `<ul class="atencao">${e.atencao.map((a) => `<li><b>${esc(a.titulo)}</b>${a.detalhe ? `<br>${esc(a.detalhe)}` : ''}${[a.confirmado ? 'confirmado na fonte oficial' : a.tipo === 'documento' ? 'confirmar no órgão emissor' : '', a.fonte ? `<a href="${esc(a.fonte)}" target="_blank" rel="noopener">fonte</a>` : ''].filter(Boolean).map((x) => `<br><small>${x}</small>`).join('').replace('</small><br><small>', ' · ')}</li>`).join('')}</ul>` : '')}
     ${sec('Em aberto', lista(e.em_aberto))}
-    ${Object.keys(e).length ? '' : '<p class="mut">O esboço vai aparecendo aqui conforme a conversa anda.</p>'}`;
+    ${Object.keys(e).length ? '' : '<p class="mut">O esboço vai aparecendo aqui conforme a conversa anda.</p>'}
+    ${r.situacao === 'aberto' && e.destino ? `<div class="plano-acoes"><button class="${e.plano ? '' : 'pri'}" id="mp">${e.plano ? 'Refazer plano' : 'Montar plano da viagem'}</button></div>` : ''}
+    ${e.plano ? painelPlano(e.plano, r) : ''}`;
+}
+
+function painelPlano(p, r) {
+  const docs = p.tarefas.filter((t) => t.grupo === 'Documentos'), outras = p.tarefas.filter((t) => t.grupo !== 'Documentos');
+  const tarefa = (t) => `<li>${esc(t.titulo)}${t.prazo ? ` <small>até ${esc(ddmm(t.prazo))}</small>` : ''}${t.nota ? `<br><small>${esc(t.nota).replace(/\n/g, '<br>')}</small>` : ''}</li>`;
+  const min = p.custos.reduce((s, c) => s + (c.minimo ?? c.maximo ?? 0), 0), max = p.custos.reduce((s, c) => s + (c.maximo ?? c.minimo ?? 0), 0);
+  return `<section class="plano"><h4>Plano da viagem · ${esc(dataLonga(p.inicio))} a ${esc(dataLonga(p.fim))}</h4>
+    <p>${esc(p.resumo)}</p>
+    <details open><summary>Documentos primeiro (${docs.length})</summary><ul>${docs.map(tarefa).join('') || '<li>Nenhuma exigência apontada.</li>'}</ul></details>
+    <details><summary>Roteiro (${p.dias.length} dias)</summary><ul>${p.dias.map((d) => `<li><b>${esc(ddmm(d.data))}</b> ${esc(d.titulo)}${d.atividades?.length ? `<br><small>${d.atividades.map((a) => esc([a.hora, a.texto].filter(Boolean).join(' '))).join(' · ')}</small>` : ''}</li>`).join('')}</ul></details>
+    <details><summary>Outras tarefas (${outras.length})</summary><ul>${outras.map(tarefa).join('')}</ul></details>
+    <details><summary>Reservas a fazer (${p.reservas.length})</summary><ul>${p.reservas.map((x) => `<li>${esc(x.tipo)}: ${esc(x.titulo)}${x.data ? ` <small>${esc(ddmm(x.data))}</small>` : ''}</li>`).join('')}</ul></details>
+    <details><summary>Custos previstos (${faixa(min, max)})</summary><ul>${p.custos.map((c) => `<li>${esc(c.item)}: ${faixa(c.minimo, c.maximo)}</li>`).join('')}</ul></details>
+    ${r.situacao === 'aberto' ? '<button class="pri" id="cv">Criar viagem</button><p class="mut"><small>Cria a viagem com tudo isto. Depois, use Revisar viagem para o Planejador conferir.</small></p>' : ''}</section>`;
+}
+
+// Cria a viagem a partir do plano, no formato do Importar (ids novos), e fecha o rascunho
+async function criarViagemDoPlano(r) {
+  const e = r.esboco, p = e.plano;
+  const dias = p.dias.map((d, i) => ({ id: 'd' + i, data: d.data, titulo: d.titulo, local: d.local || null, dica: d.dica || null }));
+  const atividades = p.dias.flatMap((d, i) => (d.atividades || []).map((a, j) => ({ dia_id: 'd' + i, hora: a.hora || null, texto: a.texto, destaque: !!a.destaque, ordem: j })));
+  const j = {
+    viagem: { nome: r.titulo, destino: e.destino, inicio: p.inicio, fim: p.fim, resumo: p.resumo },
+    dias, atividades,
+    tarefas: p.tarefas.map((t, i) => ({ ...t, ordem: i })),
+    reservas: p.reservas.map((x, i) => ({ ...x, ordem: i })),
+    custos: p.custos.map((c, i) => ({ ...c, ordem: i })),
+  };
+  const vid = await importar(j);
+  await api.salvar('rascunhos', { id: r.id, situacao: 'criado', viagem_id: vid });
+  return vid;
 }
 
 async function telaRascunho(id) {
@@ -467,6 +503,28 @@ async function telaRascunho(id) {
     <aside id="esb" class="esboco"></aside></div><p style="height:40px"></p></div>`;
   let r = await desenhar(); if (!r) return;
   S.redesenharRascunho = () => { if (!enviando && rota().rascunho === id) desenhar(); };
+  $('#esb').onclick = async (ev) => {
+    if (ev.target.closest('#mp')) {
+      const d = await editar('datas_plano', { inicio: r.esboco?.inicio || '', fim: r.esboco?.fim || '' }, { titulo: 'Datas da viagem', novo: true });
+      if (d.acao !== 'salvar') return;
+      if (d.dados.fim < d.dados.inicio) { aviso('A volta tem de ser depois da ida.'); return; }
+      enviando = true; ev.target.disabled = true;
+      const st = $('#st'); st.hidden = false; st.textContent = 'Montando o plano (leva um ou dois minutos)…';
+      let erro = null;
+      try { await api.montarPlano(id, d.dados.inicio, d.dados.fim, (n, x) => { if (n === 'busca') st.textContent = 'Pesquisando: ' + x.consulta; if (n === 'erro') erro = x.mensagem; }); }
+      catch (err) { erro = err.message; }
+      enviando = false; st.hidden = true;
+      if (erro) aviso(erro);
+      r = await desenhar();
+      return;
+    }
+    if (ev.target.closest('#cv')) {
+      if (!confirm('Criar a viagem com este plano? O rascunho é fechado.')) return;
+      ev.target.disabled = true;
+      try { const vid = await criarViagemDoPlano(r); aviso('Viagem criada. Use Revisar viagem para o Planejador conferir.'); location.hash = `#/v/${vid}`; }
+      catch (err) { aviso('Não foi possível criar a viagem: ' + err.message); ev.target.disabled = false; }
+    }
+  };
   $('#arq').onclick = async () => {
     if (!confirm('Arquivar este rascunho? Ele some da tela inicial.')) return;
     if (await salvar('rascunhos', { id, situacao: 'arquivado' })) location.hash = '#/';

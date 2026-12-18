@@ -30,6 +30,7 @@ from grafo.documentos import PdfInvalido, criar_embeddings, dividir_em_trechos, 
 from grafo.equipe import Servicos
 from grafo.especialistas.condutor_viagem import LIMITE_MENSAGEM, conferir_fontes, criar_condutor, pedido_de_conversa, titulo_do_esboco
 from grafo.especialistas.leitor_confirmacao import LIMITE_TEXTO, criar_leitor, montar_resposta, pedido_de_leitura
+from grafo.especialistas.montador_viagem import MAX_DIAS, criar_montador, finalizar_plano, pedido_de_plano
 from grafo.especialistas.planejador_viagens import criar_planejador, pedido_de_analise
 from grafo.especialistas.sugestor_roteiro import criar_sugestor_roteiro, dias_a_sugerir, pedido_de_roteiro, propostas_de_roteiro
 from grafo.memoria import abrir_banco
@@ -61,6 +62,11 @@ class PedidoAnalise(BaseModel):
 
 class PedidoMensagem(BaseModel):
     texto: str = Field(min_length=1, max_length=LIMITE_MENSAGEM)
+
+
+class PedidoPlano(BaseModel):
+    inicio: date
+    fim: date
 
 
 class PedidoConfirmacao(BaseModel):
@@ -170,6 +176,39 @@ async def _eventos_conversa(agente, viagens, limitador: LimitadorDiario, usuario
         limitador.finalizar(usuario.id)
 
 
+async def _eventos_plano(agente, viagens, limitador: LimitadorDiario, usuario: Usuario, rascunho_id: str, conversa: dict, inicio: date, fim: date):
+    """Monta o plano completo a partir do esboço e o guarda no rascunho (esboco.plano). A viagem só nasce no portal, com Criar viagem."""
+    try:
+        yield _evento("inicio")
+        hoje = datetime.now(FUSO_DA_FAMILIA).date()
+        esboco = conversa["rascunho"].get("esboco") or {}
+        pedido = pedido_de_plano(esboco, inicio, fim, conversa["viajantes"], conversa["passadas"], hoje)
+        plano, achados = None, []
+        async for passo in agente.astream({"messages": [HumanMessage(pedido)]}, {"recursion_limit": 30}, stream_mode="updates"):
+            for saida in passo.values():
+                if not isinstance(saida, dict):
+                    continue
+                for mensagem in saida.get("messages") or []:
+                    if isinstance(mensagem, ToolMessage) and mensagem.name == "busca_rapida":
+                        achados.append(str(mensagem.content))
+                    for chamada in getattr(mensagem, "tool_calls", None) or []:
+                        if chamada["name"] == "busca_rapida":
+                            yield _evento("busca", consulta=chamada["args"].get("consulta", ""))
+                if saida.get("structured_response") is not None:
+                    plano = saida["structured_response"]
+        if plano is None:
+            raise RuntimeError("O Montador terminou sem plano")
+        pronto = finalizar_plano(plano, inicio, fim, achados, hoje)
+        await viagens.gravar_esboco(usuario.claims, rascunho_id, {**esboco, "inicio": inicio.isoformat(), "fim": fim.isoformat(), "plano": pronto})
+        yield _evento("resultado", plano=pronto)
+        yield _evento("fim")
+    except Exception:
+        log.exception("Erro ao montar o plano do rascunho %s", rascunho_id)
+        yield _evento("erro", mensagem="Não foi possível montar o plano agora. Tente de novo.")
+    finally:
+        limitador.finalizar(usuario.id)
+
+
 async def _sem_dias_a_sugerir():
     yield _evento("inicio", tipo="roteiro")
     yield _evento("resultado", resumo="Todos os dias da viagem já têm roteiro montado; não há dia vazio para sugerir.", itens=[], repetidas=0)
@@ -210,6 +249,7 @@ def criar_app(
     leitor_confirmacao=None,
     sugestor_roteiro=None,
     condutor=None,
+    montador=None,
     limitador_conversas: LimitadorDiario | None = None,
     limitador_mensagens: LimitadorDiario | None = None,
 ) -> FastAPI:
@@ -225,7 +265,7 @@ def criar_app(
             estado.grafo, estado.conversas, estado.documentos, estado.midias, estado.transcricoes = grafo, conversas, documentos, midias, transcricoes
             estado.embeddings, estado.transcritor, estado.armazem = embeddings, transcritor, armazem
             estado.viagens, estado.planejador, estado.leitor_confirmacao = viagens, planejador, leitor_confirmacao
-            estado.sugestor_roteiro, estado.condutor = sugestor_roteiro, condutor
+            estado.sugestor_roteiro, estado.condutor, estado.montador = sugestor_roteiro, condutor, montador
             yield
             return
         estado.embeddings = embeddings or criar_embeddings()
@@ -246,6 +286,7 @@ def criar_app(
             estado.leitor_confirmacao = leitor_confirmacao or criar_leitor()
             estado.sugestor_roteiro = sugestor_roteiro or criar_sugestor_roteiro()
             estado.condutor = condutor or criar_condutor()
+            estado.montador = montador or criar_montador()
             yield
 
     app = FastAPI(title="Multiagentes (LangGraph)", lifespan=ciclo_de_vida)
@@ -428,6 +469,26 @@ def criar_app(
         except LimiteExcedido as e:
             raise HTTPException(status_code=429, detail=str(e)) from e
         return EventSourceResponse(_eventos_conversa(estado.condutor, estado.viagens, limitador, usuario, str(rascunho_id), conversa, pedido.texto.strip()))
+
+    @app.post("/v2/viagens/rascunhos/{rascunho_id}/plano")
+    async def montar_plano(rascunho_id: UUID, pedido: PedidoPlano, request: Request, usuario: Usuario = Depends(usuario_viagens)):
+        """Plano completo (roteiro, tarefas com documentos primeiro, reservas e custos) a partir do esboço, para revisar no portal."""
+        if pedido.fim < pedido.inicio or (pedido.fim - pedido.inicio).days >= MAX_DIAS:
+            raise HTTPException(status_code=422, detail=f"Datas inválidas: o fim vem depois do início e a viagem tem até {MAX_DIAS} dias.")
+        estado = request.app.state
+        conversa = await estado.viagens.carregar_conversa(usuario.claims, str(rascunho_id), datetime.now(FUSO_DA_FAMILIA).date())
+        if conversa is None:
+            raise HTTPException(status_code=404, detail="Rascunho não encontrado")
+        if conversa["rascunho"].get("situacao") != "aberto":
+            raise HTTPException(status_code=409, detail="Este rascunho já foi fechado.")
+        if not (conversa["rascunho"].get("esboco") or {}).get("destino"):
+            raise HTTPException(status_code=409, detail="Escolha o destino na conversa antes de montar o plano.")
+        limitador: LimitadorDiario = estado.limitador_viagens
+        try:
+            limitador.iniciar(usuario.id)
+        except LimiteExcedido as e:
+            raise HTTPException(status_code=429, detail=str(e)) from e
+        return EventSourceResponse(_eventos_plano(estado.montador, estado.viagens, limitador, usuario, str(rascunho_id), conversa, pedido.inicio, pedido.fim))
 
     @app.get("/v2/viagens/{viagem_id}/roteiro.pdf")
     async def roteiro_pdf(viagem_id: UUID, request: Request, dia: date | None = Query(default=None), usuario: Usuario = Depends(leitor_viagens)):

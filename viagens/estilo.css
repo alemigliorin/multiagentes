@@ -194,3 +194,9 @@ dialog .andamento{color:var(--mut);font-size:14px}
 .opcao.escolhida{border-color:var(--sky);border-width:2px}
 .opcao p{margin:2px 0;font-size:15px}.opcao .pros{color:var(--ok)}.opcao .contras{color:var(--red)}
 .atencao li{margin-bottom:6px}
+.plano-acoes{margin-top:16px}
+.esboco .plano{border-top:1px solid var(--line);padding-top:12px}
+.esboco .plano details{margin:6px 0}
+.esboco .plano summary{cursor:pointer;font-weight:600}
+.esboco .plano ul{margin:4px 0 0}
+.esboco .plano #cv{margin-top:12px}
