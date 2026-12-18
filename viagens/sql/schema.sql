@@ -145,9 +145,9 @@ create policy viagens_fotos_apaga on storage.objects for delete to authenticated
   using (bucket_id = 'viagens-fotos' and viagens.tem_acesso());
 
 -- Leitura só, para agentes (por exemplo, o Hermes no WhatsApp consultando o roteiro do dia).
--- Conta com "viagens-leitura" em app_metadata.apps (e sem "viagens") lê viagens, dias, atividades e
--- reservas, e não grava nada: as regras "quem_tem_acesso" acima continuam exigindo "viagens" para
--- inserir, alterar ou apagar. Custos, tarefas, membros e fotos ficam de fora.
+-- Conta com "viagens-leitura" em app_metadata.apps (e sem "viagens") lê viagens, dias, atividades,
+-- reservas e tarefas (lembretes e pendências), e não grava nada: as regras "quem_tem_acesso" acima
+-- continuam exigindo "viagens" para inserir, alterar ou apagar. Custos, membros e fotos ficam de fora.
 create or replace function viagens.so_leitura() returns boolean
 language sql stable set search_path = '' as $$
   select coalesce((auth.jwt() -> 'app_metadata' -> 'apps') ? 'viagens-leitura', false);
@@ -157,7 +157,7 @@ grant execute on function viagens.so_leitura() to authenticated;
 do $$
 declare t text;
 begin
-  foreach t in array array['viagens','dias','atividades','reservas'] loop
+  foreach t in array array['viagens','dias','atividades','reservas','tarefas'] loop
     execute format('drop policy if exists so_leitura on viagens.%I', t);
     execute format('create policy so_leitura on viagens.%I for select to authenticated using (viagens.so_leitura())', t);
   end loop;
