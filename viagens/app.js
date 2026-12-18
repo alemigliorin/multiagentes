@@ -101,7 +101,7 @@ async function criarApi() {
       },
       ouvir(cb) {
         const ch = sb.channel('familia');
-        for (const t of ['viagens', ...TABELAS]) ch.on('postgres_changes', { event: '*', schema: 'viagens', table: t }, cb);
+        for (const t of ['viagens', ...TABELAS, 'propostas']) ch.on('postgres_changes', { event: '*', schema: 'viagens', table: t }, cb);
         ch.subscribe();
         return () => sb.removeChannel(ch);
       },
@@ -323,6 +323,8 @@ async function carregarViagem(id) {
   const [vs, ...resto] = await Promise.all([api.listar('viagens', { id }), ...TABELAS.map((t) => api.listar(t, { viagem_id: id }))]);
   if (!vs.length) return null;
   const d = { viagem: vs[0] }; TABELAS.forEach((t, i) => (d[t] = resto[i]));
+  // Propostas do Planejador (3b): ficam fora de TABELAS para não entrar no Exportar/Importar
+  d.propostas = temPlanejador() ? await api.listar('propostas', { viagem_id: id }).catch(() => []) : [];
   return d;
 }
 
@@ -389,6 +391,7 @@ function abaPreparativos(D) {
       <span class="prazo ${c}">${t.prazo ? (c === 'atraso' ? 'atrasado · ' : '') + 'até ' + ddmm(t.prazo) : ''}</span><button class="ic" data-ed aria-label="Editar tarefa">✎</button>${nota ? `<small>${esc(nota)}</small>` : ''}</div>`;
   };
   $('#corpo').innerHTML = `<div class="prog"><div class="big">${pct}%</div><span>${feitas} de ${ts.length} tarefas concluídas</span><div class="bar"><div style="width:${pct}%"></div></div></div>
+    ${pendentes(D).length ? `<div class="prox pend">${pendentes(D).length === 1 ? '1 proposta do Planejador espera' : pendentes(D).length + ' propostas do Planejador esperam'} sua decisão<button id="vp">Ver propostas</button></div>` : ''}
     ${abertas.length ? `<div class="prox">Próximo prazo: ${esc(abertas[0].titulo)} · até ${ddmm(abertas[0].prazo)}<small>${atras ? atras + ' atrasada(s) · ' : ''}${semana7} vencem nos próximos 7 dias</small></div>` : ts.length && feitas === ts.length ? '<div class="prox">Tudo pronto. Boa viagem!</div>' : ''}
     <div class="grupos">${grupos.map((g) => `<div class="grp"><h3>${esc(g)}</h3>${ts.filter((t) => (t.grupo || 'Geral') === g).map(linha).join('')}</div>`).join('')}</div>
     <div class="botoes-fim"><button class="pri add" id="nt">Nova tarefa</button>${temPlanejador() ? '<button class="add" id="ck">Gerar checklist</button>' : ''}</div>`;
@@ -402,6 +405,7 @@ function abaPreparativos(D) {
   $('#corpo').onclick = async (e) => {
     const listas = { grupos };
     if (e.target.closest('#ck')) return planejador('checklist');
+    if (e.target.closest('#vp')) return painelPropostas();
     if (e.target.closest('#nt')) {
       const r = await editar('tarefas', {}, { titulo: 'Nova tarefa', novo: true, listas });
       if (r.acao === 'salvar' && (await salvar('tarefas', { id: uid(), viagem_id: D.viagem.id, feito: false, ordem: proxOrdem(ts), ...r.dados }))) recarregar();
@@ -434,6 +438,57 @@ async function baixarRoteiro(v) {
 }
 const linkSeguro = (u) => /^https?:\/\//i.test(u || '');
 const GRAVIDADE = { alta: 'Importante', media: 'Atenção', baixa: 'Sugestão' };
+const ORIGEM = { revisao: 'Revisão', checklist: 'Checklist', confirmacao: 'Confirmação colada', roteiro: 'Sugestão de roteiro', hermes: 'Hermes' };
+const pendentes = (D) => (D.propostas || []).filter((p) => p.situacao === 'pendente');
+
+// Aceitar grava o item na viagem com a conta de quem clicou; descartar só marca (o Planejador não sugere de novo).
+async function decidir(p, situacao) {
+  const { repetidas, ...linha } = p;
+  return salvar('propostas', { ...linha, viagem_id: S.atual.viagem.id, situacao, decidido_em: new Date().toISOString(), decidido_por: eu?.nome || eu?.email || null });
+}
+
+async function aceitar(p) {
+  const D = S.atual;
+  if (p.tipo === 'tarefa') {
+    const nota = [p.detalhe, linkSeguro(p.fonte) ? 'Fonte: ' + p.fonte : '', p.confirmado === false ? 'Não confirmado no órgão oficial: confira antes.' : ''].filter(Boolean).join(' ');
+    const tarefa = { id: uid(), viagem_id: D.viagem.id, grupo: p.grupo || null, titulo: String(p.titulo).slice(0, 200), prazo: /^\d{4}-\d{2}-\d{2}$/.test(p.prazo || '') ? p.prazo : null, nota, feito: false, ordem: proxOrdem(D.tarefas) };
+    if (!(await salvar('tarefas', tarefa))) return false;
+    D.tarefas.push(tarefa);
+  }
+  return decidir(p, 'aceita');
+}
+
+function listaPropostas(itens, alvo) {
+  alvo.innerHTML = `<ul class="propostas">${itens.map((it, i) => `<li class="g-${esc(it.gravidade || 'baixa')}" data-i="${i}">
+      <div class="pt"><b>${esc(it.titulo)}</b>${it.gravidade ? `<span class="tag g-${esc(it.gravidade)}">${esc(GRAVIDADE[it.gravidade] || it.gravidade)}</span>` : ''}${it.confirmado === false ? '<span class="tag nc">não confirmado</span>' : ''}</div>
+      ${it.detalhe ? `<p>${esc(it.detalhe)}</p>` : ''}
+      <small>${esc([ORIGEM[it.origem], it.grupo].filter(Boolean).join(' · '))}${it.prazo ? ' · até ' + esc(ddmm(it.prazo)) : ''}${linkSeguro(it.fonte) ? ` · <a href="${esc(it.fonte)}" target="_blank" rel="noopener noreferrer">fonte</a>` : ''}</small>
+      <div class="decide"><button type="button" class="pri" data-ac="aceitar">${it.tipo === 'tarefa' ? 'Criar tarefa' : 'Aceitar'}</button><button type="button" data-ac="descartar">Descartar</button></div></li>`).join('')}</ul>`;
+  alvo.onclick = async (e) => {
+    const b = e.target.closest('[data-ac]'); if (!b) return;
+    const li = b.closest('li'); const it = itens[li.dataset.i];
+    li.querySelectorAll('button').forEach((x) => (x.disabled = true));
+    const ok = b.dataset.ac === 'aceitar' ? await aceitar(it) : await decidir(it, 'descartada');
+    if (!ok) { li.querySelectorAll('button').forEach((x) => (x.disabled = false)); return; }
+    it.situacao = b.dataset.ac === 'aceitar' ? 'aceita' : 'descartada';
+    $('.decide', li).innerHTML = `<span class="feito">${it.situacao === 'aceita' ? (it.tipo === 'tarefa' ? 'Tarefa criada' : 'Aceita') : 'Descartada'}</span>`;
+    li.classList.add('decidida');
+  };
+}
+
+function painelPropostas() {
+  const D = S.atual; if (!D) return;
+  const dlg = $('#dlg'), f = $('form', dlg);
+  const itens = pendentes(D).sort((a, b) => String(a.criado_em || '').localeCompare(String(b.criado_em || '')));
+  f.innerHTML = `<h2>Propostas do Planejador</h2><p class="mut">Aceite para gravar na viagem ou descarte: o Planejador não sugere de novo o que foi descartado.</p><div class="lista-prop"></div>
+    <div class="acoes"><span></span><button value="fechar" class="pri">Fechar</button></div>`;
+  f.onsubmit = null;
+  listaPropostas(itens, $('.lista-prop', f));
+  if (!itens.length) $('.lista-prop', f).innerHTML = '<p>Nenhuma proposta pendente.</p>';
+  dlg.onclose = () => { f.innerHTML = ''; recarregar(); };
+  dlg.returnValue = '';
+  dlg.showModal();
+}
 
 async function planejador(tipo) {
   const D = S.atual; if (!D) return;
@@ -446,25 +501,15 @@ async function planejador(tipo) {
   f.onsubmit = null;
   const area = $('.plan', f);
   const parar = new AbortController();
-  let criadas = 0;
-  dlg.onclose = () => { parar.abort(); f.innerHTML = ''; if (criadas) recarregar(); };
+  dlg.onclose = () => { parar.abort(); f.innerHTML = ''; recarregar(); };
   dlg.returnValue = '';
   dlg.showModal();
 
   const mostrar = (d) => {
-    area.innerHTML = `<p>${esc(d.resumo)}</p>` + (d.itens.length ? `<ul class="propostas">${d.itens.map((it, i) => `<li class="g-${esc(it.gravidade)}">
-        <div class="pt"><b>${esc(it.titulo)}</b><span class="tag g-${esc(it.gravidade)}">${esc(GRAVIDADE[it.gravidade] || it.gravidade)}</span>${it.confirmado ? '' : '<span class="tag nc">não confirmado</span>'}</div>
-        <p>${esc(it.detalhe)}</p>
-        <small>${esc(it.grupo || '')}${it.prazo ? ' · até ' + esc(ddmm(it.prazo)) : ''}${linkSeguro(it.fonte) ? ` · <a href="${esc(it.fonte)}" target="_blank" rel="noopener noreferrer">fonte</a>` : ''}</small>
-        <button type="button" data-i="${i}">${acao}</button></li>`).join('')}</ul>` : '<p>Nada a apontar.</p>');
-    area.onclick = async (e) => {
-      const b = e.target.closest('[data-i]'); if (!b) return;
-      const it = d.itens[b.dataset.i];
-      b.disabled = true;
-      const nota = [it.detalhe, linkSeguro(it.fonte) ? 'Fonte: ' + it.fonte : '', it.confirmado ? '' : 'Não confirmado no órgão oficial: confira antes.'].filter(Boolean).join(' ');
-      const tarefa = { id: uid(), viagem_id: v.id, grupo: it.grupo || null, titulo: String(it.titulo).slice(0, 200), prazo: /^\d{4}-\d{2}-\d{2}$/.test(it.prazo || '') ? it.prazo : null, nota, feito: false, ordem: proxOrdem(D.tarefas) + criadas };
-      if (await salvar('tarefas', tarefa)) { criadas++; b.textContent = 'Criada'; } else b.disabled = false;
-    };
+    const repetidas = d.repetidas ? `<p class="mut">${d.repetidas === 1 ? '1 sugestão repetia' : d.repetidas + ' sugestões repetiam'} uma proposta que já estava registrada e ficou de fora.</p>` : '';
+    area.innerHTML = `<p>${esc(d.resumo)}</p>${repetidas}<div class="lista-prop"></div>`;
+    listaPropostas(d.itens, $('.lista-prop', area));
+    if (!d.itens.length) $('.lista-prop', area).innerHTML = '<p>Nada novo a apontar.</p>';
   };
 
   try {

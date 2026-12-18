@@ -1,5 +1,6 @@
 """Planejador de Viagens e a rota /v2/viagens/{id}/analise, com modelo e busca simulados (sem APIs reais)."""
 
+import copy
 from datetime import date
 
 import pytest
@@ -9,7 +10,7 @@ from langchain_core.messages import AIMessage
 
 from api_v2.conversas import ConversasEmMemoria
 from api_v2.limites import LimitadorDiario
-from dados.viagens import ViagensEmMemoria
+from dados.viagens import ViagensEmMemoria, chave_titulo, novas_propostas
 from grafo.especialistas.planejador_viagens import criar_planejador, pedido_de_analise
 from main import criar_app
 from tests.api_v2.tokens import ChaveTeste, verificador_de_teste
@@ -62,12 +63,12 @@ def chave():
 def montar(chave):
     clientes = []
 
-    def _montar(planejador=None, limitador=None):
+    def _montar(planejador=None, limitador=None, viagens=None):
         app = criar_app(
             grafo=object(),
             conversas=ConversasEmMemoria(),
             verificador=verificador_de_teste(chave),
-            viagens=ViagensEmMemoria({VIAGEM_ID: VIAGEM}),
+            viagens=viagens or ViagensEmMemoria({VIAGEM_ID: copy.deepcopy(VIAGEM)}),
             planejador=planejador or planejador_falso(respostas_do_modelo()),
             limitador_viagens=limitador,
         )
@@ -162,3 +163,35 @@ def test_cors_libera_o_portal(montar):
     origem = "https://viagens.migliorinlabs.cloud"
     resposta = montar().options(f"/v2/viagens/{VIAGEM_ID}/analise", headers={"Origin": origem, "Access-Control-Request-Method": "POST"})
     assert resposta.headers.get("access-control-allow-origin") == origem
+
+
+def test_resultado_traz_propostas_gravadas_com_id(montar, chave):
+    viagens = ViagensEmMemoria({VIAGEM_ID: copy.deepcopy(VIAGEM)})
+    eventos = ler_eventos(analisar(montar(viagens=viagens), cabecalho(chave)).text)
+    resultado = dict(eventos)["resultado"]
+    assert [i["titulo"] for i in resultado["itens"]] == [i["titulo"] for i in ANALISE["itens"]]
+    assert all(i["id"] and i["situacao"] == "pendente" and i["tipo"] == "tarefa" and i["origem"] == "revisao" for i in resultado["itens"])
+    assert resultado["repetidas"] == 0
+    assert len(viagens.viagens[VIAGEM_ID]["propostas"]) == 2
+
+
+def test_proposta_ja_registrada_nao_volta(montar, chave):
+    viagem = copy.deepcopy(VIAGEM)
+    viagem["propostas"] = [{"titulo": "reservar hotel para 12/03!", "situacao": "descartada"}]
+    eventos = ler_eventos(analisar(montar(viagens=ViagensEmMemoria({VIAGEM_ID: viagem})), cabecalho(chave)).text)
+    resultado = dict(eventos)["resultado"]
+    assert [i["titulo"] for i in resultado["itens"]] == ["Conferir documento de entrada"]
+    assert resultado["repetidas"] == 1
+
+
+def test_pedido_avisa_propostas_descartadas_e_pendentes():
+    viagem = {**VIAGEM, "propostas": [{"titulo": "Comprar adaptador", "situacao": "descartada"}, {"titulo": "Seguro", "situacao": "pendente"}]}
+    texto = pedido_de_analise("revisao", viagem, date(2026, 12, 18))
+    assert "- proposta descartada pela família: Comprar adaptador" in texto
+    assert "- proposta ainda pendente: Seguro" in texto
+
+
+def test_chave_ignora_acento_caixa_e_pontuacao():
+    assert chave_titulo("Reservar Hotél, já!") == chave_titulo("reservar hotel ja") == "reservar hotel ja"
+    itens = [{"titulo": "A"}, {"titulo": "a."}, {"titulo": "B"}, {"titulo": "  "}]
+    assert [i["titulo"] for i in novas_propostas(itens, [{"titulo": "b"}])] == ["A"]

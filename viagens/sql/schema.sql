@@ -107,6 +107,30 @@ create table if not exists viagens.fotos (
   ordem       int not null default 0
 );
 
+-- Propostas do Planejador de Viagens (revisão, checklist, confirmação colada, roteiro; no futuro, o Hermes).
+-- A IA só propõe: cada proposta fica pendente até alguém aceitar (o portal grava o item em "dados") ou
+-- descartar. As descartadas continuam aqui para o Planejador não sugerir de novo.
+create table if not exists viagens.propostas (
+  id           uuid primary key default gen_random_uuid(),
+  viagem_id    uuid not null references viagens.viagens on delete cascade,
+  origem       text not null,
+  tipo         text not null default 'tarefa',
+  titulo       text not null,
+  detalhe      text,
+  grupo        text,
+  gravidade    text,
+  prazo        date,
+  fonte        text,
+  confirmado   boolean not null default true,
+  dados        jsonb not null default '{}'::jsonb,
+  situacao     text not null default 'pendente' check (situacao in ('pendente', 'aceita', 'descartada')),
+  criado_em    timestamptz not null default now(),
+  criado_por   text,
+  decidido_em  timestamptz,
+  decidido_por text
+);
+create index if not exists propostas_viagem on viagens.propostas (viagem_id, situacao);
+
 -- Só a API autenticada enxerga o schema; as regras abaixo decidem o resto.
 revoke all on schema viagens from anon;
 grant usage on schema viagens to authenticated;
@@ -120,7 +144,7 @@ create policy quem_tem_acesso_le on viagens.membros for select to authenticated 
 do $$
 declare t text;
 begin
-  foreach t in array array['viagens','tarefas','custos','reservas','dias','atividades','fotos'] loop
+  foreach t in array array['viagens','tarefas','custos','reservas','dias','atividades','fotos','propostas'] loop
     execute format('grant select, insert, update, delete on viagens.%I to authenticated', t);
     execute format('alter table viagens.%I enable row level security', t);
     execute format('drop policy if exists quem_tem_acesso on viagens.%I', t);

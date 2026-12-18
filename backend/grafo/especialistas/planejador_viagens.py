@@ -53,6 +53,8 @@ def _ja_na_viagem(viagem: dict) -> str:
     """Tarefas e reservas em lista curta: o modelo compara melhor com ela do que com o JSON inteiro."""
     linhas = [f"- tarefa{' (feita)' if t.get('feito') else ''}: {t['titulo']}" for t in viagem.get("tarefas") or []]
     linhas += [f"- reserva ({r.get('situacao')}): {r['titulo']}" for r in viagem.get("reservas") or []]
+    situacoes = {"pendente": "proposta ainda pendente", "descartada": "proposta descartada pela família", "aceita": "proposta já aceita"}
+    linhas += [f"- {situacoes.get(p.get('situacao'), 'proposta')}: {p['titulo']}" for p in viagem.get("propostas") or []]
     return "\n".join(linhas) or "- (nada ainda)"
 
 

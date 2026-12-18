@@ -88,8 +88,8 @@ async def _eventos_chat(grafo, limitador: LimitadorUso, usuario: Usuario, pedido
         limitador.finalizar(usuario.id)
 
 
-async def _eventos_analise(planejador, limitador: LimitadorDiario, usuario: Usuario, tipo: str, viagem: dict):
-    """Avisa cada busca do Planejador (mantém a conexão viva pelo proxy) e entrega as propostas no fim."""
+async def _eventos_analise(planejador, viagens, limitador: LimitadorDiario, usuario: Usuario, tipo: str, viagem_id: str, viagem: dict):
+    """Avisa cada busca do Planejador (mantém a conexão viva pelo proxy), grava as propostas novas como pendentes e as entrega no fim."""
     try:
         yield _evento("inicio", tipo=tipo)
         hoje = datetime.now(FUSO_DA_FAMILIA).date()
@@ -106,7 +106,9 @@ async def _eventos_analise(planejador, limitador: LimitadorDiario, usuario: Usua
                     analise = saida["structured_response"]
         if analise is None:
             raise RuntimeError("O Planejador terminou sem devolver a análise")
-        yield _evento("resultado", **analise.model_dump(mode="json"))
+        itens = [{**item.model_dump(mode="json"), "tipo": "tarefa"} for item in analise.itens]
+        gravadas = await viagens.gravar_propostas(usuario.claims, viagem_id, tipo, itens)
+        yield _evento("resultado", resumo=analise.resumo, itens=gravadas, repetidas=len(itens) - len(gravadas))
         yield _evento("fim")
     except Exception:
         log.exception("Erro na análise %s", tipo)
@@ -299,7 +301,8 @@ def criar_app(
             limitador.iniciar(usuario.id)
         except LimiteExcedido as e:
             raise HTTPException(status_code=429, detail=str(e)) from e
-        return EventSourceResponse(_eventos_analise(request.app.state.planejador, limitador, usuario, pedido.tipo, viagem))
+        estado = request.app.state
+        return EventSourceResponse(_eventos_analise(estado.planejador, estado.viagens, limitador, usuario, pedido.tipo, str(viagem_id), viagem))
 
     @app.get("/v2/viagens/{viagem_id}/roteiro.pdf")
     async def roteiro_pdf(viagem_id: UUID, request: Request, dia: date | None = Query(default=None), usuario: Usuario = Depends(leitor_viagens)):

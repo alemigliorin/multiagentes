@@ -5,7 +5,10 @@ de quem pediu: as políticas de RLS do portal valem como valeriam no navegador.
 """
 
 import json
+import re
+import unicodedata
 
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 SQL_VIAGEM = "select nome, destino, inicio, fim, resumo from viagens.viagens where id = %s"
@@ -18,6 +21,32 @@ SQL_CUSTOS = "select item, minimo, maximo, pago, estimado from viagens.custos wh
 # O roteiro em PDF leva código e contato, que se usam sem internet; link não, porque no PDF impresso não abre
 SQL_RESERVAS_ROTEIRO = "select tipo, titulo, situacao, data, hora, codigo, contato, nota from viagens.reservas where viagem_id = %s order by data nulls last, hora nulls last, ordem"
 APPS_ROTEIRO = ("viagens", "viagens-leitura")
+SQL_PROPOSTAS = "select titulo, situacao from viagens.propostas where viagem_id = %s order by criado_em"
+SQL_MEMBRO = "select nome from viagens.membros where email = lower(%s)"
+SQL_NOVA_PROPOSTA = """
+insert into viagens.propostas (viagem_id, origem, tipo, titulo, detalhe, grupo, gravidade, prazo, fonte, confirmado, dados, criado_por)
+values (%(viagem_id)s, %(origem)s, %(tipo)s, %(titulo)s, %(detalhe)s, %(grupo)s, %(gravidade)s, %(prazo)s, %(fonte)s, %(confirmado)s, %(dados)s, %(criado_por)s)
+returning id, origem, tipo, titulo, detalhe, grupo, gravidade, prazo, fonte, confirmado, dados, situacao
+"""
+CAMPOS_PROPOSTA = ("tipo", "titulo", "detalhe", "grupo", "gravidade", "prazo", "fonte", "confirmado", "dados")
+
+
+def chave_titulo(titulo: str) -> str:
+    """Título normalizado (sem acento, caixa e pontuação), para reconhecer a mesma proposta escrita de outro jeito."""
+    texto = unicodedata.normalize("NFKD", titulo or "").encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", " ", texto).strip()
+
+
+def novas_propostas(itens: list[dict], existentes: list[dict]) -> list[dict]:
+    """Tira as que repetem uma proposta já registrada (pendente, aceita ou descartada) ou outra do mesmo lote."""
+    vistas = {chave_titulo(p["titulo"]) for p in existentes}
+    novas = []
+    for item in itens:
+        chave = chave_titulo(item["titulo"])
+        if chave and chave not in vistas:
+            vistas.add(chave)
+            novas.append(item)
+    return novas
 
 
 class ViagensPostgres:
@@ -35,7 +64,22 @@ class ViagensPostgres:
                 "reservas": await (await conn.execute(SQL_RESERVAS, (viagem_id,))).fetchall(),
                 "tarefas": await (await conn.execute(SQL_TAREFAS, (viagem_id,))).fetchall(),
                 "custos": await (await conn.execute(SQL_CUSTOS, (viagem_id,))).fetchall(),
+                "propostas": await (await conn.execute(SQL_PROPOSTAS, (viagem_id,))).fetchall(),
             }
+
+    async def gravar_propostas(self, claims: dict, viagem_id: str, origem: str, itens: list[dict]) -> list[dict]:
+        """Grava como pendentes, em nome de quem pediu (RLS vale), só as propostas que ainda não existem na viagem."""
+        async with self.pool.connection() as conn, conn.transaction():
+            await self._assumir(conn, claims)
+            existentes = await (await conn.execute(SQL_PROPOSTAS, (viagem_id,))).fetchall()
+            membro = await (await conn.execute(SQL_MEMBRO, (claims.get("email") or "",))).fetchone()
+            criado_por = (membro or {}).get("nome") or claims.get("email")
+            gravadas = []
+            for item in novas_propostas(itens, existentes):
+                linha = {c: item.get(c) for c in CAMPOS_PROPOSTA}
+                linha.update(tipo=linha["tipo"] or "tarefa", confirmado=linha["confirmado"] is not False, dados=Jsonb(linha["dados"] or {}))
+                gravadas.append(await (await conn.execute(SQL_NOVA_PROPOSTA, {**linha, "viagem_id": viagem_id, "origem": origem, "criado_por": criado_por})).fetchone())
+            return gravadas
 
     async def carregar_roteiro(self, claims: dict, viagem_id: str) -> dict | None:
         """Só o que vai no roteiro em PDF: viagem, dias, atividades e reservas com código e contato.
@@ -49,9 +93,13 @@ class ViagensPostgres:
             return {**base, "reservas": await (await conn.execute(SQL_RESERVAS_ROTEIRO, (viagem_id,))).fetchall()}
 
     @staticmethod
-    async def _roteiro(conn, claims: dict, viagem_id: str) -> dict | None:
+    async def _assumir(conn, claims: dict):
         await conn.execute("select set_config('request.jwt.claims', %s, true)", (json.dumps(claims),))
         await conn.execute("set local role authenticated")
+
+    @classmethod
+    async def _roteiro(cls, conn, claims: dict, viagem_id: str) -> dict | None:
+        await cls._assumir(conn, claims)
         viagem = await (await conn.execute(SQL_VIAGEM, (viagem_id,))).fetchone()
         if viagem is None:
             return None
@@ -74,9 +122,23 @@ class ViagensEmMemoria:
             return None
         return self.viagens.get(viagem_id)
 
+    async def gravar_propostas(self, claims: dict, viagem_id: str, origem: str, itens: list[dict]) -> list[dict]:
+        viagem = await self.carregar(claims, viagem_id)
+        if viagem is None:
+            raise LookupError(viagem_id)
+        existentes = viagem.setdefault("propostas", [])
+        gravadas = []
+        for item in novas_propostas(itens, existentes):
+            nova = {**{c: item.get(c) for c in CAMPOS_PROPOSTA}, "id": f"p{len(existentes) + 1}", "origem": origem, "situacao": "pendente"}
+            nova["tipo"] = nova["tipo"] or "tarefa"
+            nova["dados"] = nova["dados"] or {}
+            existentes.append(nova)
+            gravadas.append(nova)
+        return gravadas
+
     async def carregar_roteiro(self, claims: dict, viagem_id: str) -> dict | None:
         apps = (claims.get("app_metadata") or {}).get("apps") or []
         if not any(a in apps for a in APPS_ROTEIRO):
             return None
         viagem = self.viagens.get(viagem_id)
-        return None if viagem is None else {k: v for k, v in viagem.items() if k not in ("tarefas", "custos")}
+        return None if viagem is None else {k: v for k, v in viagem.items() if k not in ("tarefas", "custos", "propostas")}
