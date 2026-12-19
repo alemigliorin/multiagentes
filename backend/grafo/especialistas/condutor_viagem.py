@@ -112,13 +112,9 @@ def _data(valor) -> date | None:
         return None
 
 
-# A família pediu que cada pessoa seja tratada só pelo nome: o vínculo (enteada, pai biológico) sai das observações
-# antes de chegar aos agentes, para não ser repetido nas respostas, no esboço e nas tarefas.
-_VINCULOS = [
-    (re.compile(r"\b(f?ilh[ao]s?\s+)?entead[ao]s?\b\s*", re.I), ""),
-    (re.compile(r"\b(padrasto|madrasta)\b\s*", re.I), ""),
-    (re.compile(r"\b(pai|m[ãa]e)\s+biol[óo]gic[oa]\b", re.I), lambda m: m.group(1)),
-]
+# A família pediu que as filhas não sejam chamadas de enteadas: só pelo nome, ou "as meninas", "as adolescentes".
+# O termo sai do papel e das observações antes de chegar aos agentes, para não ser repetido.
+_VINCULOS = [(re.compile(r"\b(f?ilh[ao]s?\s+)?entead[ao]s?\b\s*", re.I), "")]
 
 
 def sem_vinculo(texto: str) -> str:
