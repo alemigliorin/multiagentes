@@ -178,6 +178,7 @@ async function criarApi() {
       const d = ler(); d[t] = (d[t] || []).filter((r) => r.id !== id);
       if (t === 'viagens') for (const x of TABELAS) d[x] = (d[x] || []).filter((r) => r.viagem_id !== id);
       if (t === 'dias') for (const x of ['atividades', 'fotos']) d[x] = (d[x] || []).filter((r) => r.dia_id !== id);
+      if (t === 'rascunhos') d.mensagens = (d.mensagens || []).filter((r) => r.rascunho_id !== id);
       gravar(d);
     },
     enviarFoto: (blob) => new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); }),
@@ -343,21 +344,29 @@ function situacaoViagem(v) {
 async function telaInicio() {
   cabecalho();
   [S.viagens, S.tarefasTodas] = await Promise.all([api.listar('viagens'), api.listar('tarefas')]);
-  const rascunhos = temPlanejador() ? (await api.listar('rascunhos', { situacao: 'aberto' })).sort((a, b) => (b.atualizado_em || '').localeCompare(a.atualizado_em || '')) : [];
+  const recentes = (a, b) => (b.atualizado_em || '').localeCompare(a.atualizado_em || '');
+  const [rascunhos, arquivados] = temPlanejador() ? (await Promise.all([api.listar('rascunhos', { situacao: 'aberto' }), api.listar('rascunhos', { situacao: 'arquivado' })])).map((l) => l.sort(recentes)) : [[], []];
   const h = iso(hoje());
   const futuras = S.viagens.filter((v) => !v.fim || v.fim >= h).sort((a, b) => (a.inicio || '').localeCompare(b.inicio || ''));
   const passadas = S.viagens.filter((v) => v.fim && v.fim < h).sort((a, b) => b.inicio.localeCompare(a.inicio));
   const card = (v) => {
     const ts = S.tarefasTodas.filter((t) => t.viagem_id === v.id); const f = ts.filter((t) => t.feito).length;
     const pct = ts.length ? Math.round((f / ts.length) * 100) : 0;
-    return `<a class="card" href="#/v/${v.id}"><div class="img" style="${v.capa ? `background-image:url('${esc(v.capa)}')` : ''}"></div><div class="tx"><h3>${esc(v.nome)}</h3>
+    return `<a class="card" href="#/v/${v.id}"><div class="img${v.capa ? '' : ' sem'}" style="${v.capa ? `background-image:url('${esc(v.capa)}')` : ''}">${v.capa ? '' : `<span>${esc(v.destino || v.nome)}</span>`}</div><div class="tx"><h3>${esc(v.nome)}</h3>
       <p>${esc(v.destino || '')}${v.destino ? ' · ' : ''}${esc(dataLonga(v.inicio))}${v.fim ? ' a ' + esc(dataLonga(v.fim)) : ''}</p><p><b>${esc(situacaoViagem(v))}</b>${ts.length ? ` · ${f} de ${ts.length} tarefas` : ''}</p>
       ${ts.length ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ''}</div></a>`;
   };
   app.innerHTML = `<div class="wrap"><div class="cab"><h1>Nossas viagens</h1><div class="acoes">${temPlanejador() ? '<button class="pri" id="montar">Montar viagem com IA</button>' : ''}<button class="${temPlanejador() ? '' : 'pri'}" id="nova">Nova viagem</button>${eu?.admin ? '<a class="btn" href="#/familia">Família</a>' : ''}${eu?.admin ? '<label class="btn">Importar<input type="file" id="imp" accept="application/json,.json" hidden></label>' : ''}</div></div>
-    ${rascunhos.length ? `<p class="secao">Em montagem</p><div class="cards">${rascunhos.map((r) => `<a class="card rasc" href="#/r/${r.id}"><div class="tx"><h3>${esc(r.titulo)}</h3><p>${esc(ETAPAS[r.etapa] || '')}${r.criado_por ? ' · começado por ' + esc(r.criado_por) : ''}</p></div></a>`).join('')}</div>` : ''}
+    ${rascunhos.length ? `<p class="secao">Em planejamento</p><div class="cards">${rascunhos.map((r) => `<a class="card rasc" href="#/r/${r.id}"><div class="tx"><h3>${esc(r.titulo)}</h3><p>${esc(ETAPAS[r.etapa] || '')}${r.criado_por ? ' · começado por ' + esc(r.criado_por) : ''}</p></div></a>`).join('')}</div>` : ''}
     ${futuras.length ? `<p class="secao">Próximas</p><div class="cards">${futuras.map(card).join('')}</div>` : '<div class="vazio">Nenhuma viagem planejada ainda. Comece em "Nova viagem".</div>'}
-    ${passadas.length ? `<p class="secao">Já fizemos</p><div class="cards">${passadas.map(card).join('')}</div>` : ''}<p style="height:40px"></p></div>`;
+    ${passadas.length ? `<p class="secao">Viagens realizadas</p><div class="cards">${passadas.map(card).join('')}</div>` : ''}
+    ${arquivados.length ? `<details class="arquivados"><summary>Rascunhos arquivados (${arquivados.length})</summary><ul>${arquivados.map((r) => `<li data-id="${r.id}"><a href="#/r/${r.id}">${esc(r.titulo)}</a><small>${esc(dataLonga((r.atualizado_em || '').slice(0, 10)))}</small><span><button data-reabrir>Reabrir</button>${eu?.admin ? '<button class="perigo" data-apagar-rasc>Apagar</button>' : ''}</span></li>`).join('')}</ul></details>` : ''}<p style="height:40px"></p></div>`;
+  app.onclick = async (ev) => {
+    const li = ev.target.closest('.arquivados li'); if (!li) return;
+    const r = arquivados.find((x) => x.id === li.dataset.id);
+    if (ev.target.closest('[data-reabrir]') && (await salvar('rascunhos', { id: r.id, situacao: 'aberto' }))) telaInicio();
+    if (ev.target.closest('[data-apagar-rasc]') && (await apagarRascunho(r))) telaInicio();
+  };
   if ($('#montar')) $('#montar').onclick = async (e) => {
     e.target.disabled = true;
     try { const r = await api.criarRascunho(); location.hash = `#/r/${r.id}`; }
@@ -481,6 +490,12 @@ async function criarViagemDoPlano(r) {
   return vid;
 }
 
+// Apagar de vez: some a conversa e o esboço (as mensagens vão junto, em cascata). A viagem criada a partir dele fica.
+async function apagarRascunho(r) {
+  if (!confirm(`Apagar o rascunho "${r.titulo}" de vez, com toda a conversa? Não dá para desfazer.`)) return false;
+  return apagar('rascunhos', r.id);
+}
+
 async function telaRascunho(id) {
   cabecalho();
   let enviando = false;
@@ -492,11 +507,11 @@ async function telaRascunho(id) {
     $('#esb').innerHTML = painelEsboco(r);
     $('#tit').textContent = r.titulo;
     const fechado = r.situacao !== 'aberto';
-    $('#fm').hidden = fechado; $('#arq').hidden = fechado;
+    $('#fm').hidden = fechado; $('#arq').hidden = fechado; $('#reab').hidden = r.situacao !== 'arquivado';
     $('#conv').scrollTop = $('#conv').scrollHeight;
     return r;
   };
-  app.innerHTML = `<div class="wrap"><div class="cab"><h1 id="tit">Viagem nova</h1><div class="acoes"><a class="btn" href="#/">Voltar</a><button id="arq">Arquivar rascunho</button></div></div>
+  app.innerHTML = `<div class="wrap"><div class="cab"><h1 id="tit">Viagem nova</h1><div class="acoes"><a class="btn" href="#/">Voltar</a><button id="reab" hidden>Reabrir</button><button id="arq">Arquivar rascunho</button>${eu?.admin ? '<button class="perigo" id="del">Apagar rascunho</button>' : ''}</div></div>
     <div class="montagem"><div class="chat"><div id="conv" class="conv" aria-live="polite"></div>
       <p id="st" class="st" hidden></p>
       <form id="fm" class="enviar"><label class="sr" for="tx">Mensagem</label><textarea id="tx" rows="3" maxlength="4000" placeholder="Escreva para o Condutor"></textarea><button class="pri" id="ok">Enviar</button></form></div>
@@ -525,6 +540,8 @@ async function telaRascunho(id) {
       catch (err) { aviso('Não foi possível criar a viagem: ' + err.message); ev.target.disabled = false; }
     }
   };
+  $('#reab').onclick = async () => { if (await salvar('rascunhos', { id, situacao: 'aberto' })) r = await desenhar(); };
+  if ($('#del')) $('#del').onclick = async () => { if (await apagarRascunho(r)) location.hash = '#/'; };
   $('#arq').onclick = async () => {
     if (!confirm('Arquivar este rascunho? Ele some da tela inicial.')) return;
     if (await salvar('rascunhos', { id, situacao: 'arquivado' })) location.hash = '#/';

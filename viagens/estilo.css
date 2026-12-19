@@ -200,3 +200,16 @@ dialog .andamento{color:var(--mut);font-size:14px}
 .esboco .plano summary{cursor:pointer;font-weight:600}
 .esboco .plano ul{margin:4px 0 0}
 .esboco .plano #cv{margin-top:12px}
+
+/* Rascunhos arquivados, recolhidos no fim da tela inicial */
+.arquivados{margin-top:30px;color:var(--mut)}
+.arquivados summary{cursor:pointer;font-weight:600;font-size:14px}
+.arquivados ul{list-style:none;padding:0;margin:10px 0 0}
+.arquivados li{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
+.arquivados li a{color:inherit;font-weight:600}
+.arquivados li span{margin-left:auto;display:flex;gap:6px}
+.arquivados li button{padding:4px 12px;font-size:13px;min-height:36px}
+/* Capa padrão para viagem sem foto: degradê com o destino */
+.card .img.sem,.hero:not([style*="background-image"]){background-image:linear-gradient(135deg,var(--deep),var(--sky))}
+.card .img.sem{display:flex;align-items:flex-end;padding:14px 16px}
+.card .img.sem span{color:#fff;font-weight:800;font-size:22px;line-height:1.1;opacity:.92}
