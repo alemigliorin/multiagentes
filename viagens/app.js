@@ -550,7 +550,10 @@ async function telaRascunho(id) {
   $('#fm').onsubmit = async (e) => {
     e.preventDefault();
     const texto = $('#tx').value.trim(); if (!texto || enviando) return;
-    enviando = true; $('#ok').disabled = true; $('#tx').disabled = true;
+    // A caixa esvazia na hora e avisa que é para aguardar: o texto enviado já aparece na conversa e não convida a reenviar.
+    const tx = $('#tx'), dica = tx.placeholder;
+    enviando = true; $('#ok').disabled = true; $('#ok').textContent = 'Aguarde…';
+    tx.value = ''; tx.disabled = true; tx.placeholder = 'Aguarde: o Condutor está respondendo…';
     const st = $('#st'); st.hidden = false; st.textContent = 'Pensando…';
     $('#conv').insertAdjacentHTML('beforeend', `<div class="msg familia"><div class="quem">${esc(eu.nome || 'Você')}</div><p>${esc(texto).replace(/\n/g, '<br>')}</p></div>`);
     $('#conv').scrollTop = $('#conv').scrollHeight;
@@ -561,9 +564,9 @@ async function telaRascunho(id) {
         if (ev === 'erro') erro = d.mensagem;
       });
     } catch (err) { erro = err.message; }
-    enviando = false; $('#ok').disabled = false; $('#tx').disabled = false; st.hidden = true;
-    if (erro) { aviso(erro); } else { $('#tx').value = ''; }
-    r = await desenhar(); $('#tx').focus();
+    enviando = false; $('#ok').disabled = false; $('#ok').textContent = 'Enviar'; tx.disabled = false; tx.placeholder = dica; st.hidden = true;
+    if (erro) { aviso(erro); tx.value = texto; } // não perde o que foi escrito
+    r = await desenhar(); tx.focus();
   };
 }
 
