@@ -904,7 +904,8 @@ async function planejador(tipo) {
 
   const mostrar = (d) => {
     const repetidas = d.repetidas ? `<p class="mut">${d.repetidas === 1 ? '1 sugestão repetia' : d.repetidas + ' sugestões repetiam'} uma proposta que já estava registrada e ficou de fora.</p>` : '';
-    area.innerHTML = `<p>${esc(d.resumo)}</p>${repetidas}<div class="lista-prop"></div>`;
+    const qtd = d.itens.length > 2 ? `<p class="mut">${d.itens.length} sugestões. Role a janela para ver todas.</p>` : '';
+    area.innerHTML = `<p>${esc(d.resumo)}</p>${qtd}${repetidas}<div class="lista-prop"></div>`;
     listaPropostas(d.itens, $('.lista-prop', area));
     if (!d.itens.length) $('.lista-prop', area).innerHTML = '<p>Nada novo a apontar.</p>';
   };

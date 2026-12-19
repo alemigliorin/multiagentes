@@ -214,3 +214,12 @@ dialog .andamento{color:var(--mut);font-size:14px}
 .card .img.sem,.hero:not([style*="background-image"]){background-image:linear-gradient(135deg,var(--deep),var(--sky))}
 .card .img.sem{display:flex;align-items:flex-end;padding:14px 16px}
 .card .img.sem span{color:#fff;font-weight:800;font-size:22px;line-height:1.1;opacity:.92}
+
+/* Janelas (dialog): uma rolagem só, na janela inteira, com a barra sempre visível (no Mac ela some até rolar)
+   e os botões fixos no rodapé. A lista de propostas não rola por dentro quando está numa janela. */
+dialog{max-height:90dvh;overflow-y:auto;overscroll-behavior:contain}
+dialog::-webkit-scrollbar{width:12px}
+dialog::-webkit-scrollbar-track{background:transparent}
+dialog::-webkit-scrollbar-thumb{background:var(--mut);border-radius:12px;border:3px solid var(--bg)}
+dialog .propostas{max-height:none;overflow:visible}
+dialog .acoes{position:sticky;bottom:0;z-index:1;background:var(--bg);margin:6px -22px -22px;padding:12px 22px 16px;border-top:1px solid var(--line)}
