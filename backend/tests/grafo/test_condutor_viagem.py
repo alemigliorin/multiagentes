@@ -51,9 +51,9 @@ def test_idade_conta_o_aniversario():
 def test_perfil_usa_a_data_da_viagem_quando_ha():
     hoje = date(2026, 12, 18)
     sem_data = perfil_da_familia(VIAJANTES, {}, hoje)
-    assert "Filha · enteada · 11 anos (obs.: Precisa de autorização do pai biológico.)" in sem_data and "recalcule" in sem_data
+    assert "Filha · filha · 11 anos (obs.: Precisa de autorização do pai biológico.)" in sem_data and "recalcule" in sem_data
     com_data = perfil_da_familia(VIAJANTES, {"inicio": "2027-07-10"}, hoje)
-    assert "Filha · enteada · 12 anos" in com_data and "Bebê · filha · 2 anos" in com_data and "idades em 2027-07-10" in com_data
+    assert "Filha · filha · 12 anos" in com_data and "Bebê · filha · 2 anos" in com_data and "idades em 2027-07-10" in com_data
     assert "perfil não cadastrado" in perfil_da_familia([], {}, hoje)
 
 
@@ -150,3 +150,12 @@ def test_rascunho_fechado_ou_inexistente(chave):
         assert c.post(f"/v2/viagens/rascunhos/{rid}/mensagens", json={"texto": "oi"}, headers=cabecalho(chave)).status_code == 409
         outro = "5f0c2a1e-1111-4222-8333-444455556666"
         assert c.post(f"/v2/viagens/rascunhos/{outro}/mensagens", json={"texto": "oi"}, headers=cabecalho(chave)).status_code == 404
+
+
+def test_perfil_nao_chama_ninguem_de_enteada():
+    from grafo.especialistas.condutor_viagem import sem_vinculo
+
+    assert sem_vinculo("filha enteada precisa de autorização do pai biológico para viagens internacionais") == "Precisa de autorização do pai biológico para viagens internacionais"
+    assert sem_vinculo("ilha enteada precisa de autorização") == "Precisa de autorização"
+    perfil = perfil_da_familia([{"nome": "Ana", "papel": "filha", "observacoes": "filha enteada, autorização do pai biológico"}], {}, date(2027, 1, 1))
+    assert "entead" not in perfil and "pai biológico" in perfil and "Ana · filha" in perfil

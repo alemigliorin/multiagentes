@@ -81,7 +81,7 @@ async function criarApi() {
           }
         }
       },
-      // Montagem guiada (3c): abre um rascunho e conversa com o Condutor (resposta em streaming, como a análise)
+      // Montagem guiada (3c): abre um rascunho e conversa com o Assistente (resposta em streaming, como a análise)
       async criarRascunho() {
         const chamar = async () => fetch(`${CONFIG.apiUrl.replace(/\/$/, '')}/v2/viagens/rascunhos`, {
           method: 'POST', headers: { Authorization: 'Bearer ' + (await this.sessao())?.access_token },
@@ -147,6 +147,13 @@ async function criarApi() {
         }
         return r.blob();
       },
+      // Capa sugerida: foto de abertura do artigo da Wikipédia sobre o destino, buscada no backend (o site não fala com a Wikipédia)
+      async capaSugerida(destino) {
+        const r = await fetch(`${CONFIG.apiUrl.replace(/\/$/, '')}/v2/viagens/capa?destino=${encodeURIComponent(destino)}`, {
+          headers: { Authorization: 'Bearer ' + (await this.sessao())?.access_token },
+        });
+        return r.ok ? (await r.json()).url : null;
+      },
       async enviarFoto(blob) {
         const p = uid() + '.jpg';
         ok(await sb.storage.from('viagens-fotos').upload(p, blob, { contentType: 'image/jpeg' }));
@@ -178,6 +185,7 @@ async function criarApi() {
       const d = ler(); d[t] = (d[t] || []).filter((r) => r.id !== id);
       if (t === 'viagens') for (const x of TABELAS) d[x] = (d[x] || []).filter((r) => r.viagem_id !== id);
       if (t === 'dias') for (const x of ['atividades', 'fotos']) d[x] = (d[x] || []).filter((r) => r.dia_id !== id);
+      if (t === 'rascunhos') d.mensagens = (d.mensagens || []).filter((r) => r.rascunho_id !== id);
       gravar(d);
     },
     enviarFoto: (blob) => new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); }),
@@ -201,7 +209,7 @@ async function reduzir(arquivo) {
 // ---------- formulário genérico ----------
 const CAMPOS = {
   datas_plano: [['inicio', 'Ida', 'date', 1], ['fim', 'Volta', 'date', 1]],
-  viagens: [['nome', 'Nome da viagem', 'text', 1], ['destino', 'Destino', 'text'], ['inicio', 'Ida', 'date', 1], ['fim', 'Volta', 'date', 1], ['resumo', 'Resumo (quem vai, base, ideia geral)', 'textarea'], ['capa', 'Foto de capa (endereço da imagem)', 'text']],
+  viagens: [['nome', 'Nome da viagem', 'text', 1], ['destino', 'Destino', 'text'], ['inicio', 'Ida', 'date', 1], ['fim', 'Volta', 'date', 1], ['resumo', 'Resumo (quem vai, base, ideia geral)', 'textarea'], ['capa', 'Foto de capa (endereço da imagem; em branco, o portal escolhe uma do destino)', 'text'], ['capa_arquivo', 'ou trocar por uma foto do celular ou do computador', 'file']],
   tarefas: [['titulo', 'Tarefa', 'text', 1], ['grupo', 'Grupo', 'text', 0, 'grupos'], ['prazo', 'Prazo', 'date'], ['nota', 'Observação', 'textarea']],
   custos: [['item', 'Item', 'text', 1], ['minimo', 'Previsto, mínimo (R$)', 'number'], ['maximo', 'Previsto, máximo (R$)', 'number'], ['pago', 'Já pago (R$)', 'number'], ['estimado', 'O valor ainda é estimativa', 'checkbox']],
   reservas: [['titulo', 'O quê', 'text', 1], ['tipo', 'Tipo', 'select', 0, ['Voo', 'Hospedagem', 'Transporte', 'Passeio', 'Seguro', 'Outro']], ['situacao', 'Situação', 'select', 0, SITUACOES], ['data', 'Data', 'date'], ['hora', 'Horário', 'text'], ['codigo', 'Código ou localizador', 'text'], ['contato', 'Contato', 'text'], ['link', 'Link (voucher, anúncio, site)', 'url'], ['nota', 'Observação', 'textarea']],
@@ -343,21 +351,29 @@ function situacaoViagem(v) {
 async function telaInicio() {
   cabecalho();
   [S.viagens, S.tarefasTodas] = await Promise.all([api.listar('viagens'), api.listar('tarefas')]);
-  const rascunhos = temPlanejador() ? (await api.listar('rascunhos', { situacao: 'aberto' })).sort((a, b) => (b.atualizado_em || '').localeCompare(a.atualizado_em || '')) : [];
+  const recentes = (a, b) => (b.atualizado_em || '').localeCompare(a.atualizado_em || '');
+  const [rascunhos, arquivados] = temPlanejador() ? (await Promise.all([api.listar('rascunhos', { situacao: 'aberto' }), api.listar('rascunhos', { situacao: 'arquivado' })])).map((l) => l.sort(recentes)) : [[], []];
   const h = iso(hoje());
   const futuras = S.viagens.filter((v) => !v.fim || v.fim >= h).sort((a, b) => (a.inicio || '').localeCompare(b.inicio || ''));
   const passadas = S.viagens.filter((v) => v.fim && v.fim < h).sort((a, b) => b.inicio.localeCompare(a.inicio));
   const card = (v) => {
     const ts = S.tarefasTodas.filter((t) => t.viagem_id === v.id); const f = ts.filter((t) => t.feito).length;
     const pct = ts.length ? Math.round((f / ts.length) * 100) : 0;
-    return `<a class="card" href="#/v/${v.id}"><div class="img" style="${v.capa ? `background-image:url('${esc(v.capa)}')` : ''}"></div><div class="tx"><h3>${esc(v.nome)}</h3>
+    return `<a class="card" href="#/v/${v.id}"><div class="img${v.capa ? '' : ' sem'}" style="${v.capa ? `background-image:url('${esc(v.capa)}')` : ''}">${v.capa ? '' : `<span>${esc(v.destino || v.nome)}</span>`}</div><div class="tx"><h3>${esc(v.nome)}</h3>
       <p>${esc(v.destino || '')}${v.destino ? ' · ' : ''}${esc(dataLonga(v.inicio))}${v.fim ? ' a ' + esc(dataLonga(v.fim)) : ''}</p><p><b>${esc(situacaoViagem(v))}</b>${ts.length ? ` · ${f} de ${ts.length} tarefas` : ''}</p>
       ${ts.length ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ''}</div></a>`;
   };
   app.innerHTML = `<div class="wrap"><div class="cab"><h1>Nossas viagens</h1><div class="acoes">${temPlanejador() ? '<button class="pri" id="montar">Montar viagem com IA</button>' : ''}<button class="${temPlanejador() ? '' : 'pri'}" id="nova">Nova viagem</button>${eu?.admin ? '<a class="btn" href="#/familia">Família</a>' : ''}${eu?.admin ? '<label class="btn">Importar<input type="file" id="imp" accept="application/json,.json" hidden></label>' : ''}</div></div>
-    ${rascunhos.length ? `<p class="secao">Em montagem</p><div class="cards">${rascunhos.map((r) => `<a class="card rasc" href="#/r/${r.id}"><div class="tx"><h3>${esc(r.titulo)}</h3><p>${esc(ETAPAS[r.etapa] || '')}${r.criado_por ? ' · começado por ' + esc(r.criado_por) : ''}</p></div></a>`).join('')}</div>` : ''}
+    ${rascunhos.length ? `<p class="secao">Em planejamento</p><div class="cards">${rascunhos.map((r) => `<a class="card rasc" href="#/r/${r.id}"><div class="tx"><h3>${esc(r.titulo)}</h3><p>${esc(ETAPAS[r.etapa] || '')}${r.criado_por ? ' · começado por ' + esc(r.criado_por) : ''}</p></div></a>`).join('')}</div>` : ''}
     ${futuras.length ? `<p class="secao">Próximas</p><div class="cards">${futuras.map(card).join('')}</div>` : '<div class="vazio">Nenhuma viagem planejada ainda. Comece em "Nova viagem".</div>'}
-    ${passadas.length ? `<p class="secao">Já fizemos</p><div class="cards">${passadas.map(card).join('')}</div>` : ''}<p style="height:40px"></p></div>`;
+    ${passadas.length ? `<p class="secao">Viagens realizadas</p><div class="cards">${passadas.map(card).join('')}</div>` : ''}
+    ${arquivados.length ? `<details class="arquivados"><summary>Rascunhos arquivados (${arquivados.length})</summary><ul>${arquivados.map((r) => `<li data-id="${r.id}"><a href="#/r/${r.id}">${esc(r.titulo)}</a><small>${esc(dataLonga((r.atualizado_em || '').slice(0, 10)))}</small><span><button data-reabrir>Reabrir</button>${eu?.admin ? '<button class="perigo" data-apagar-rasc>Apagar</button>' : ''}</span></li>`).join('')}</ul></details>` : ''}<p style="height:40px"></p></div>`;
+  app.onclick = async (ev) => {
+    const li = ev.target.closest('.arquivados li'); if (!li) return;
+    const r = arquivados.find((x) => x.id === li.dataset.id);
+    if (ev.target.closest('[data-reabrir]') && (await salvar('rascunhos', { id: r.id, situacao: 'aberto' }))) telaInicio();
+    if (ev.target.closest('[data-apagar-rasc]') && (await apagarRascunho(r))) telaInicio();
+  };
   if ($('#montar')) $('#montar').onclick = async (e) => {
     e.target.disabled = true;
     try { const r = await api.criarRascunho(); location.hash = `#/r/${r.id}`; }
@@ -366,7 +382,7 @@ async function telaInicio() {
   $('#nova').onclick = async () => {
     const r = await editar('viagens', {}, { titulo: 'Nova viagem', novo: true });
     if (r.acao !== 'salvar') return;
-    const v = { id: uid(), ...r.dados };
+    const v = { id: uid(), ...(await capaDaViagem(r.dados)) };
     if (await salvar('viagens', v)) location.hash = `#/v/${v.id}`;
   };
   if ($('#imp')) $('#imp').onchange = async (e) => {
@@ -481,6 +497,12 @@ async function criarViagemDoPlano(r) {
   return vid;
 }
 
+// Apagar de vez: some a conversa e o esboço (as mensagens vão junto, em cascata). A viagem criada a partir dele fica.
+async function apagarRascunho(r) {
+  if (!confirm(`Apagar o rascunho "${r.titulo}" de vez, com toda a conversa? Não dá para desfazer.`)) return false;
+  return apagar('rascunhos', r.id);
+}
+
 async function telaRascunho(id) {
   cabecalho();
   let enviando = false;
@@ -488,18 +510,18 @@ async function telaRascunho(id) {
     const [[r], msgs] = await Promise.all([api.listar('rascunhos', { id }), api.listar('mensagens', { rascunho_id: id })]);
     if (!r) { app.innerHTML = '<div class="wrap"><div class="vazio">Rascunho não encontrado. <a href="#/">Voltar</a></div></div>'; return null; }
     msgs.sort((a, b) => a.criado_em.localeCompare(b.criado_em));
-    $('#conv').innerHTML = `<div class="msg agente"><div class="quem">Condutor</div>${textoRico(SAUDACAO)}</div>` + msgs.map((m) => `<div class="msg ${m.papel}"><div class="quem">${esc(m.papel === 'agente' ? 'Condutor' : m.autor || 'Família')}</div>${m.papel === 'agente' ? textoRico(m.texto) : `<p>${esc(m.texto).replace(/\n/g, '<br>')}</p>`}${m.buscas?.length ? `<small class="buscas">pesquisou: ${m.buscas.map(esc).join(' · ')}</small>` : ''}</div>`).join('');
+    $('#conv').innerHTML = `<div class="msg agente"><div class="quem">Assistente</div>${textoRico(SAUDACAO)}</div>` + msgs.map((m) => `<div class="msg ${m.papel}"><div class="quem">${esc(m.papel === 'agente' ? 'Assistente' : m.autor || 'Família')}</div>${m.papel === 'agente' ? textoRico(m.texto) : `<p>${esc(m.texto).replace(/\n/g, '<br>')}</p>`}${m.buscas?.length ? `<small class="buscas">pesquisou: ${m.buscas.map(esc).join(' · ')}</small>` : ''}</div>`).join('');
     $('#esb').innerHTML = painelEsboco(r);
     $('#tit').textContent = r.titulo;
     const fechado = r.situacao !== 'aberto';
-    $('#fm').hidden = fechado; $('#arq').hidden = fechado;
+    $('#fm').hidden = fechado; $('#arq').hidden = fechado; $('#reab').hidden = r.situacao !== 'arquivado';
     $('#conv').scrollTop = $('#conv').scrollHeight;
     return r;
   };
-  app.innerHTML = `<div class="wrap"><div class="cab"><h1 id="tit">Viagem nova</h1><div class="acoes"><a class="btn" href="#/">Voltar</a><button id="arq">Arquivar rascunho</button></div></div>
+  app.innerHTML = `<div class="wrap"><div class="cab"><h1 id="tit">Viagem nova</h1><div class="acoes"><a class="btn" href="#/">Voltar</a><button id="reab" hidden>Reabrir</button><button id="arq">Arquivar rascunho</button>${eu?.admin ? '<button class="perigo" id="del">Apagar rascunho</button>' : ''}</div></div>
     <div class="montagem"><div class="chat"><div id="conv" class="conv" aria-live="polite"></div>
       <p id="st" class="st" hidden></p>
-      <form id="fm" class="enviar"><label class="sr" for="tx">Mensagem</label><textarea id="tx" rows="3" maxlength="4000" placeholder="Escreva para o Condutor"></textarea><button class="pri" id="ok">Enviar</button></form></div>
+      <form id="fm" class="enviar"><label class="sr" for="tx">Mensagem</label><textarea id="tx" rows="3" maxlength="4000" placeholder="Escreva para o Assistente"></textarea><button class="pri" id="ok">Enviar</button></form></div>
     <aside id="esb" class="esboco"></aside></div><p style="height:40px"></p></div>`;
   let r = await desenhar(); if (!r) return;
   S.redesenharRascunho = () => { if (!enviando && rota().rascunho === id) desenhar(); };
@@ -525,6 +547,8 @@ async function telaRascunho(id) {
       catch (err) { aviso('Não foi possível criar a viagem: ' + err.message); ev.target.disabled = false; }
     }
   };
+  $('#reab').onclick = async () => { if (await salvar('rascunhos', { id, situacao: 'aberto' })) r = await desenhar(); };
+  if ($('#del')) $('#del').onclick = async () => { if (await apagarRascunho(r)) location.hash = '#/'; };
   $('#arq').onclick = async () => {
     if (!confirm('Arquivar este rascunho? Ele some da tela inicial.')) return;
     if (await salvar('rascunhos', { id, situacao: 'arquivado' })) location.hash = '#/';
@@ -533,7 +557,10 @@ async function telaRascunho(id) {
   $('#fm').onsubmit = async (e) => {
     e.preventDefault();
     const texto = $('#tx').value.trim(); if (!texto || enviando) return;
-    enviando = true; $('#ok').disabled = true; $('#tx').disabled = true;
+    // A caixa esvazia na hora e avisa que é para aguardar: o texto enviado já aparece na conversa e não convida a reenviar.
+    const tx = $('#tx'), dica = tx.placeholder;
+    enviando = true; $('#ok').disabled = true; $('#ok').textContent = 'Aguarde…';
+    tx.value = ''; tx.disabled = true; tx.placeholder = 'Aguarde: o Assistente está respondendo…';
     const st = $('#st'); st.hidden = false; st.textContent = 'Pensando…';
     $('#conv').insertAdjacentHTML('beforeend', `<div class="msg familia"><div class="quem">${esc(eu.nome || 'Você')}</div><p>${esc(texto).replace(/\n/g, '<br>')}</p></div>`);
     $('#conv').scrollTop = $('#conv').scrollHeight;
@@ -544,9 +571,9 @@ async function telaRascunho(id) {
         if (ev === 'erro') erro = d.mensagem;
       });
     } catch (err) { erro = err.message; }
-    enviando = false; $('#ok').disabled = false; $('#tx').disabled = false; st.hidden = true;
-    if (erro) { aviso(erro); } else { $('#tx').value = ''; }
-    r = await desenhar(); $('#tx').focus();
+    enviando = false; $('#ok').disabled = false; $('#ok').textContent = 'Enviar'; tx.disabled = false; tx.placeholder = dica; st.hidden = true;
+    if (erro) { aviso(erro); tx.value = texto; } // não perde o que foi escrito
+    r = await desenhar(); tx.focus();
   };
 }
 
@@ -555,7 +582,8 @@ async function importar(j) {
   if (!j.viagem?.nome) throw new Error('arquivo sem viagem');
   const vid = uid(); const mapa = {};
   const limpa = (r) => { const x = { ...r }; delete x.criado_em; return x; };
-  await api.salvar('viagens', { ...limpa(j.viagem), id: vid });
+  const capa = j.viagem.capa || (await sugerirCapa(j.viagem)); // viagem criada pelo Assistente ou importada sem foto
+  await api.salvar('viagens', { ...limpa(j.viagem), id: vid, ...(capa ? { capa } : {}) });
   const dias = (j.dias || []).map((d) => { const n = uid(); mapa[d.id] = n; return { ...limpa(d), id: n, viagem_id: vid }; });
   await api.salvarVarios('dias', dias);
   for (const t of ['tarefas', 'custos', 'reservas', 'atividades', 'fotos']) {
@@ -595,7 +623,7 @@ async function telaViagem(id, aba) {
     <div class="wrap corpo" id="corpo"></div>`;
   $('#ed-v').onclick = async () => {
     const r = await editar('viagens', v, { titulo: 'Editar viagem' });
-    if (r.acao === 'salvar' && (await salvar('viagens', { ...v, ...r.dados }))) recarregar();
+    if (r.acao === 'salvar' && (await salvar('viagens', { ...v, ...(await capaDaViagem(r.dados)) }))) recarregar();
     if (r.acao === 'apagar' && confirm(`Apagar a viagem "${v.nome}" inteira, com tarefas, custos, reservas e roteiro?`) && (await apagar('viagens', v.id))) { S.atual = null; location.hash = '#/'; }
   };
   if ($('#rev')) $('#rev').onclick = () => planejador('revisao');
@@ -669,6 +697,23 @@ function abaPreparativos(D) {
 // Planejador de Viagens: o agente só propõe; cada proposta vira tarefa se alguém clicar
 const temPlanejador = () => Boolean(api.analisar && CONFIG.apiUrl);
 const temPdf = () => Boolean(api.roteiroPdf && CONFIG.apiUrl);
+
+// Foto de capa sugerida para o destino (ou o nome da viagem). Sem backend ou sem foto, fica sem capa (o portal mostra o degradê).
+async function sugerirCapa(v) {
+  if (!api.capaSugerida || !CONFIG.apiUrl) return null;
+  try { return await api.capaSugerida(v.destino || v.nome); } catch { return null; }
+}
+
+// Dados do formulário da viagem → linha para gravar: foto enviada vira a capa; capa em branco pede uma sugerida.
+async function capaDaViagem(dados) {
+  const { capa_arquivo: arquivo, ...v } = dados;
+  if (arquivo) {
+    aviso('Enviando foto…');
+    try { v.capa = await api.enviarFoto(await reduzir(arquivo)); } catch (err) { aviso('Não foi possível enviar a foto: ' + err.message); }
+  }
+  if (!v.capa && (v.destino || v.nome)) v.capa = await sugerirCapa(v);
+  return v;
+}
 
 async function baixarRoteiro(v) {
   const b = $('#pdf'); b.disabled = true; b.textContent = 'Gerando PDF…';
@@ -859,7 +904,8 @@ async function planejador(tipo) {
 
   const mostrar = (d) => {
     const repetidas = d.repetidas ? `<p class="mut">${d.repetidas === 1 ? '1 sugestão repetia' : d.repetidas + ' sugestões repetiam'} uma proposta que já estava registrada e ficou de fora.</p>` : '';
-    area.innerHTML = `<p>${esc(d.resumo)}</p>${repetidas}<div class="lista-prop"></div>`;
+    const qtd = d.itens.length > 2 ? `<p class="mut">${d.itens.length} sugestões. Role a janela para ver todas.</p>` : '';
+    area.innerHTML = `<p>${esc(d.resumo)}</p>${qtd}${repetidas}<div class="lista-prop"></div>`;
     listaPropostas(d.itens, $('.lista-prop', area));
     if (!d.itens.length) $('.lista-prop', area).innerHTML = '<p>Nada novo a apontar.</p>';
   };
