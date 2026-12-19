@@ -5,6 +5,7 @@ passadas, o esboço atual e as últimas mensagens, e devolve a resposta, a etapa
 """
 
 import json
+import re
 from datetime import date
 from typing import Literal
 
@@ -111,20 +112,37 @@ def _data(valor) -> date | None:
         return None
 
 
+# A família pediu que cada pessoa seja tratada só pelo nome: o vínculo (enteada, pai biológico) sai das observações
+# antes de chegar aos agentes, para não ser repetido nas respostas, no esboço e nas tarefas.
+_VINCULOS = [
+    (re.compile(r"\b(f?ilh[ao]s?\s+)?entead[ao]s?\b\s*", re.I), ""),
+    (re.compile(r"\b(padrasto|madrasta)\b\s*", re.I), ""),
+    (re.compile(r"\b(pai|m[ãa]e)\s+biol[óo]gic[oa]\b", re.I), lambda m: m.group(1)),
+]
+
+
+def sem_vinculo(texto: str) -> str:
+    for padrao, troca in _VINCULOS:
+        texto = padrao.sub(troca, texto)
+    texto = re.sub(r"\s{2,}", " ", texto).strip()
+    return texto[:1].upper() + texto[1:]
+
+
 def perfil_da_familia(viajantes: list[dict], esboco: dict, hoje: date) -> str:
     """Uma linha por pessoa, com a idade calculada na data da viagem (ou hoje, se ainda não há data)."""
     referencia = _data(esboco.get("inicio")) or hoje
     linhas = []
     for v in viajantes:
         partes = [v["nome"]]
-        if v.get("papel"):
-            partes.append(v["papel"])
+        papel = {"enteada": "filha", "enteado": "filho"}.get((v.get("papel") or "").strip().lower(), v.get("papel") or "")
+        if papel := sem_vinculo(papel).lower():
+            partes.append(papel)
         anos = idade(_data(v.get("nascimento")), referencia)
         if anos is not None:
             partes.append("menos de 1 ano" if anos < 1 else f"{anos} anos")
         linha = " · ".join(partes)
         if v.get("observacoes"):
-            linha += f" (obs.: {v['observacoes']})"
+            linha += f" (obs.: {sem_vinculo(v['observacoes'])})"
         linhas.append(f"- {linha}")
     rotulo = f"idades em {referencia.isoformat()}" + ("" if esboco.get("inicio") else ", hoje: recalcule quando houver data")
     return f"Perfil da família ({rotulo}):\n" + ("\n".join(linhas) or "- (perfil não cadastrado: pergunte quem vai e as idades)")
