@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from sse_starlette import EventSourceResponse
 
 from api_v2.autenticacao import Usuario, VerificadorToken, leitor_viagens, usuario_atual, usuario_viagens
+from api_v2.capas import BuscadorCapa
 from api_v2.limites import LimitadorDiario, LimitadorUso, LimiteExcedido
 from api_v2.roteiro_pdf import gerar_roteiro, nome_do_arquivo
 from config.cors import parse_allowed_origins
@@ -252,6 +253,7 @@ def criar_app(
     montador=None,
     limitador_conversas: LimitadorDiario | None = None,
     limitador_mensagens: LimitadorDiario | None = None,
+    buscador_capa=None,
 ) -> FastAPI:
     @asynccontextmanager
     async def ciclo_de_vida(app: FastAPI):
@@ -261,6 +263,7 @@ def criar_app(
         app.state.limitador_conversas = limitador_conversas or LimitadorDiario(settings.VIAGENS_CONVERSAS_DIA, rotulo="conversas novas")
         app.state.limitador_mensagens = limitador_mensagens or LimitadorDiario(settings.VIAGENS_MENSAGENS_DIA, rotulo="mensagens")
         estado = app.state
+        estado.buscador_capa = buscador_capa or BuscadorCapa()
         if grafo is not None:  # testes: usam só as peças injetadas, sem clientes de serviços reais
             estado.grafo, estado.conversas, estado.documentos, estado.midias, estado.transcricoes = grafo, conversas, documentos, midias, transcricoes
             estado.embeddings, estado.transcritor, estado.armazem = embeddings, transcritor, armazem
@@ -400,6 +403,14 @@ def criar_app(
             raise HTTPException(status_code=422, detail="Nenhuma fala encontrada no arquivo.")
         await request.app.state.transcricoes.adicionar(usuario.id, criador, nome, texto)
         return {"criador": normalizar_criador(criador), "video": nome, "caracteres": len(texto)}
+
+    @app.get("/v2/viagens/capa")
+    async def capa_sugerida(destino: str = Query(..., min_length=2, max_length=200), usuario: Usuario = Depends(usuario_viagens), request: Request = None):
+        """Foto de capa sugerida para um destino (foto de abertura do artigo da Wikipédia). Não grava nada."""
+        achou = await request.app.state.buscador_capa.sugerir(destino)
+        if not achou:
+            raise HTTPException(status_code=404, detail="Nenhuma foto encontrada para esse destino.")
+        return achou
 
     @app.post("/v2/viagens/{viagem_id}/analise")
     async def analisar_viagem(viagem_id: UUID, pedido: PedidoAnalise, request: Request, usuario: Usuario = Depends(usuario_viagens)):

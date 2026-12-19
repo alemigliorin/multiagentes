@@ -81,7 +81,7 @@ async function criarApi() {
           }
         }
       },
-      // Montagem guiada (3c): abre um rascunho e conversa com o Condutor (resposta em streaming, como a análise)
+      // Montagem guiada (3c): abre um rascunho e conversa com o Assistente (resposta em streaming, como a análise)
       async criarRascunho() {
         const chamar = async () => fetch(`${CONFIG.apiUrl.replace(/\/$/, '')}/v2/viagens/rascunhos`, {
           method: 'POST', headers: { Authorization: 'Bearer ' + (await this.sessao())?.access_token },
@@ -147,6 +147,13 @@ async function criarApi() {
         }
         return r.blob();
       },
+      // Capa sugerida: foto de abertura do artigo da Wikipédia sobre o destino, buscada no backend (o site não fala com a Wikipédia)
+      async capaSugerida(destino) {
+        const r = await fetch(`${CONFIG.apiUrl.replace(/\/$/, '')}/v2/viagens/capa?destino=${encodeURIComponent(destino)}`, {
+          headers: { Authorization: 'Bearer ' + (await this.sessao())?.access_token },
+        });
+        return r.ok ? (await r.json()).url : null;
+      },
       async enviarFoto(blob) {
         const p = uid() + '.jpg';
         ok(await sb.storage.from('viagens-fotos').upload(p, blob, { contentType: 'image/jpeg' }));
@@ -202,7 +209,7 @@ async function reduzir(arquivo) {
 // ---------- formulário genérico ----------
 const CAMPOS = {
   datas_plano: [['inicio', 'Ida', 'date', 1], ['fim', 'Volta', 'date', 1]],
-  viagens: [['nome', 'Nome da viagem', 'text', 1], ['destino', 'Destino', 'text'], ['inicio', 'Ida', 'date', 1], ['fim', 'Volta', 'date', 1], ['resumo', 'Resumo (quem vai, base, ideia geral)', 'textarea'], ['capa', 'Foto de capa (endereço da imagem)', 'text']],
+  viagens: [['nome', 'Nome da viagem', 'text', 1], ['destino', 'Destino', 'text'], ['inicio', 'Ida', 'date', 1], ['fim', 'Volta', 'date', 1], ['resumo', 'Resumo (quem vai, base, ideia geral)', 'textarea'], ['capa', 'Foto de capa (endereço da imagem; em branco, o portal escolhe uma do destino)', 'text'], ['capa_arquivo', 'ou trocar por uma foto do celular ou do computador', 'file']],
   tarefas: [['titulo', 'Tarefa', 'text', 1], ['grupo', 'Grupo', 'text', 0, 'grupos'], ['prazo', 'Prazo', 'date'], ['nota', 'Observação', 'textarea']],
   custos: [['item', 'Item', 'text', 1], ['minimo', 'Previsto, mínimo (R$)', 'number'], ['maximo', 'Previsto, máximo (R$)', 'number'], ['pago', 'Já pago (R$)', 'number'], ['estimado', 'O valor ainda é estimativa', 'checkbox']],
   reservas: [['titulo', 'O quê', 'text', 1], ['tipo', 'Tipo', 'select', 0, ['Voo', 'Hospedagem', 'Transporte', 'Passeio', 'Seguro', 'Outro']], ['situacao', 'Situação', 'select', 0, SITUACOES], ['data', 'Data', 'date'], ['hora', 'Horário', 'text'], ['codigo', 'Código ou localizador', 'text'], ['contato', 'Contato', 'text'], ['link', 'Link (voucher, anúncio, site)', 'url'], ['nota', 'Observação', 'textarea']],
@@ -375,7 +382,7 @@ async function telaInicio() {
   $('#nova').onclick = async () => {
     const r = await editar('viagens', {}, { titulo: 'Nova viagem', novo: true });
     if (r.acao !== 'salvar') return;
-    const v = { id: uid(), ...r.dados };
+    const v = { id: uid(), ...(await capaDaViagem(r.dados)) };
     if (await salvar('viagens', v)) location.hash = `#/v/${v.id}`;
   };
   if ($('#imp')) $('#imp').onchange = async (e) => {
@@ -503,7 +510,7 @@ async function telaRascunho(id) {
     const [[r], msgs] = await Promise.all([api.listar('rascunhos', { id }), api.listar('mensagens', { rascunho_id: id })]);
     if (!r) { app.innerHTML = '<div class="wrap"><div class="vazio">Rascunho não encontrado. <a href="#/">Voltar</a></div></div>'; return null; }
     msgs.sort((a, b) => a.criado_em.localeCompare(b.criado_em));
-    $('#conv').innerHTML = `<div class="msg agente"><div class="quem">Condutor</div>${textoRico(SAUDACAO)}</div>` + msgs.map((m) => `<div class="msg ${m.papel}"><div class="quem">${esc(m.papel === 'agente' ? 'Condutor' : m.autor || 'Família')}</div>${m.papel === 'agente' ? textoRico(m.texto) : `<p>${esc(m.texto).replace(/\n/g, '<br>')}</p>`}${m.buscas?.length ? `<small class="buscas">pesquisou: ${m.buscas.map(esc).join(' · ')}</small>` : ''}</div>`).join('');
+    $('#conv').innerHTML = `<div class="msg agente"><div class="quem">Assistente</div>${textoRico(SAUDACAO)}</div>` + msgs.map((m) => `<div class="msg ${m.papel}"><div class="quem">${esc(m.papel === 'agente' ? 'Assistente' : m.autor || 'Família')}</div>${m.papel === 'agente' ? textoRico(m.texto) : `<p>${esc(m.texto).replace(/\n/g, '<br>')}</p>`}${m.buscas?.length ? `<small class="buscas">pesquisou: ${m.buscas.map(esc).join(' · ')}</small>` : ''}</div>`).join('');
     $('#esb').innerHTML = painelEsboco(r);
     $('#tit').textContent = r.titulo;
     const fechado = r.situacao !== 'aberto';
@@ -514,7 +521,7 @@ async function telaRascunho(id) {
   app.innerHTML = `<div class="wrap"><div class="cab"><h1 id="tit">Viagem nova</h1><div class="acoes"><a class="btn" href="#/">Voltar</a><button id="reab" hidden>Reabrir</button><button id="arq">Arquivar rascunho</button>${eu?.admin ? '<button class="perigo" id="del">Apagar rascunho</button>' : ''}</div></div>
     <div class="montagem"><div class="chat"><div id="conv" class="conv" aria-live="polite"></div>
       <p id="st" class="st" hidden></p>
-      <form id="fm" class="enviar"><label class="sr" for="tx">Mensagem</label><textarea id="tx" rows="3" maxlength="4000" placeholder="Escreva para o Condutor"></textarea><button class="pri" id="ok">Enviar</button></form></div>
+      <form id="fm" class="enviar"><label class="sr" for="tx">Mensagem</label><textarea id="tx" rows="3" maxlength="4000" placeholder="Escreva para o Assistente"></textarea><button class="pri" id="ok">Enviar</button></form></div>
     <aside id="esb" class="esboco"></aside></div><p style="height:40px"></p></div>`;
   let r = await desenhar(); if (!r) return;
   S.redesenharRascunho = () => { if (!enviando && rota().rascunho === id) desenhar(); };
@@ -553,7 +560,7 @@ async function telaRascunho(id) {
     // A caixa esvazia na hora e avisa que é para aguardar: o texto enviado já aparece na conversa e não convida a reenviar.
     const tx = $('#tx'), dica = tx.placeholder;
     enviando = true; $('#ok').disabled = true; $('#ok').textContent = 'Aguarde…';
-    tx.value = ''; tx.disabled = true; tx.placeholder = 'Aguarde: o Condutor está respondendo…';
+    tx.value = ''; tx.disabled = true; tx.placeholder = 'Aguarde: o Assistente está respondendo…';
     const st = $('#st'); st.hidden = false; st.textContent = 'Pensando…';
     $('#conv').insertAdjacentHTML('beforeend', `<div class="msg familia"><div class="quem">${esc(eu.nome || 'Você')}</div><p>${esc(texto).replace(/\n/g, '<br>')}</p></div>`);
     $('#conv').scrollTop = $('#conv').scrollHeight;
@@ -575,7 +582,8 @@ async function importar(j) {
   if (!j.viagem?.nome) throw new Error('arquivo sem viagem');
   const vid = uid(); const mapa = {};
   const limpa = (r) => { const x = { ...r }; delete x.criado_em; return x; };
-  await api.salvar('viagens', { ...limpa(j.viagem), id: vid });
+  const capa = j.viagem.capa || (await sugerirCapa(j.viagem)); // viagem criada pelo Assistente ou importada sem foto
+  await api.salvar('viagens', { ...limpa(j.viagem), id: vid, ...(capa ? { capa } : {}) });
   const dias = (j.dias || []).map((d) => { const n = uid(); mapa[d.id] = n; return { ...limpa(d), id: n, viagem_id: vid }; });
   await api.salvarVarios('dias', dias);
   for (const t of ['tarefas', 'custos', 'reservas', 'atividades', 'fotos']) {
@@ -615,7 +623,7 @@ async function telaViagem(id, aba) {
     <div class="wrap corpo" id="corpo"></div>`;
   $('#ed-v').onclick = async () => {
     const r = await editar('viagens', v, { titulo: 'Editar viagem' });
-    if (r.acao === 'salvar' && (await salvar('viagens', { ...v, ...r.dados }))) recarregar();
+    if (r.acao === 'salvar' && (await salvar('viagens', { ...v, ...(await capaDaViagem(r.dados)) }))) recarregar();
     if (r.acao === 'apagar' && confirm(`Apagar a viagem "${v.nome}" inteira, com tarefas, custos, reservas e roteiro?`) && (await apagar('viagens', v.id))) { S.atual = null; location.hash = '#/'; }
   };
   if ($('#rev')) $('#rev').onclick = () => planejador('revisao');
@@ -689,6 +697,23 @@ function abaPreparativos(D) {
 // Planejador de Viagens: o agente só propõe; cada proposta vira tarefa se alguém clicar
 const temPlanejador = () => Boolean(api.analisar && CONFIG.apiUrl);
 const temPdf = () => Boolean(api.roteiroPdf && CONFIG.apiUrl);
+
+// Foto de capa sugerida para o destino (ou o nome da viagem). Sem backend ou sem foto, fica sem capa (o portal mostra o degradê).
+async function sugerirCapa(v) {
+  if (!api.capaSugerida || !CONFIG.apiUrl) return null;
+  try { return await api.capaSugerida(v.destino || v.nome); } catch { return null; }
+}
+
+// Dados do formulário da viagem → linha para gravar: foto enviada vira a capa; capa em branco pede uma sugerida.
+async function capaDaViagem(dados) {
+  const { capa_arquivo: arquivo, ...v } = dados;
+  if (arquivo) {
+    aviso('Enviando foto…');
+    try { v.capa = await api.enviarFoto(await reduzir(arquivo)); } catch (err) { aviso('Não foi possível enviar a foto: ' + err.message); }
+  }
+  if (!v.capa && (v.destino || v.nome)) v.capa = await sugerirCapa(v);
+  return v;
+}
 
 async function baixarRoteiro(v) {
   const b = $('#pdf'); b.disabled = true; b.textContent = 'Gerando PDF…';
