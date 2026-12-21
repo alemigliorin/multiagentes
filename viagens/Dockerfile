@@ -14,6 +14,8 @@ ARG SUPABASE_URL=""
 ARG SUPABASE_KEY=""
 ARG API_URL=""
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+# Configuração errada quebra o build (no CI), não o site no ar
+RUN nginx -t
 COPY index.html app.js estilo.css manifest.webmanifest icone-180.png icone-192.png icone-512.png /usr/share/nginx/html/
 COPY fotos /usr/share/nginx/html/fotos
 COPY --from=preparo /preparo/node_modules/@supabase/supabase-js/dist/umd/supabase.js /usr/share/nginx/html/vendor/supabase.js
