@@ -235,7 +235,7 @@ importers:
         version: 2.10.3(next@16.5.1(@babel/core@7.29.19(supports-color@7.2.0))(@playwright/test@1.66.0)(@types/node@25.9.13)(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react@18.3.1)
       prettier-plugin-tailwindcss:
         specifier: ^0.6.14
-        version: 0.6.14(prettier@3.8.1)
+        version: 0.6.14(prettier@3.10.3)
       react:
         specifier: ^18.3.1
         version: 18.3.1
@@ -292,8 +292,8 @@ importers:
         specifier: ^8.5.35
         version: 8.5.35
       prettier:
-        specifier: 3.8.1
-        version: 3.8.1
+        specifier: 3.10.3
+        version: 3.10.3
       tailwindcss:
         specifier: ^3.4.19
         version: 3.4.19
@@ -2748,8 +2748,8 @@ packages:
       prettier-plugin-svelte:
         optional: true
 
-  prettier@3.8.1:
-    resolution: {integrity: sha512-UOnG6LftzbdaHZcKoPFtOcCKztrQ57WkHDeRD9t/PTQtmT0NHSeWWepj6pS0z/N7+08BHFDQVUrfmfMRcZwbMg==}
+  prettier@3.10.3:
+    resolution: {integrity: sha512-BTnIlluKDaNehpeqxmLdnGWzqQymkp9A7bk0oPcKBeXaTGreVa0Kc/Wmu/T1baKNCbxvDPBVCaRP4ZGCfL16QA==}
     engines: {node: '>=14'}
     hasBin: true
 
@@ -5953,11 +5953,11 @@ snapshots:
 
   prelude-ls@1.2.1: {}
 
-  prettier-plugin-tailwindcss@0.6.14(prettier@3.8.1):
+  prettier-plugin-tailwindcss@0.6.14(prettier@3.10.3):
     dependencies:
-      prettier: 3.8.1
+      prettier: 3.10.3
 
-  prettier@3.8.1: {}
+  prettier@3.10.3: {}
 
   prop-types@15.8.1:
     dependencies:
